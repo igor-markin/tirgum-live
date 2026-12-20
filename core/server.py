@@ -9,7 +9,9 @@ client -> server
                  hello may carry "voice": {"f": "emma", "m": "adam"} (BlueTTS stock voices): each final's Russian is then
                  read aloud and sent as {"t":"voice", "id":n, "sr":16000, "pcm":<base64 int16>} (17.12). Since 18.12
                  Silero reads it (xenia / aidar by the other side's gender) and the names only pick the BlueTTS voice
-                 used with TIRGUM_RU_VOICE=blue or when Silero fails (silero_tts.py)
+                 used with TIRGUM_RU_VOICE=blue or when Silero fails (silero_tts.py). Since 20.12 the
+                 worker starts at this hello, not at the first phrase, and a phrase that could not be read
+                 gets {"t":"voice", "id":n, "err":"..."}: the phone then reads it itself
                  {"t":"gender", "other":"m"|"f"|null}                        (any time, optional)
                  {"t":"ping", "c":<client ms>}                               (echoed back as pong)
                  {"t":"lab", ...}, {"t":"lab_rec", ...}                      the sound lab (lab.py, 18.12): processing on the
@@ -199,6 +201,14 @@ class TtsWorker:
             if not line: raise RuntimeError(f"{self.script} did not start")
             if json.loads(line).get("t") == "ready": return
 
+    def warm(self):
+        """Start the worker before the first phrase needs it."""
+        with self.lock:
+            if self.dead or (self.p is not None and self.p.poll() is None): return
+            t = time.time()
+            try: self._start(); print(f"{self.name} voice ready in {time.time() - t:.1f}s", flush=True)
+            except Exception as e: self.dead = str(e)[:200]; print(f"{self.name} voice off: {self.dead}", flush=True)
+
     def say(self, text, voice):
         """PCM 16 kHz as base64, or None."""
         with self.lock:
@@ -233,6 +243,16 @@ def ru_voice(text, gender, voices):
         if pcm is not None or not SILERO.dead: return pcm, "silero", SILERO_VOICE[gender]
     voice = voices.get(gender) or voices.get("f") or voices.get("m")
     return BLUE.say(text, voice), "blue", voice
+
+
+def warm_voice():
+    (BLUE if RU_VOICE == "blue" or SILERO.dead else SILERO).warm()
+
+
+def voice_text(ru):
+    """What is read of a translation: without «[другой язык]» and «…»; "" when nothing is left to say."""
+    t = re.sub(r"\s+", " ", ru.replace(foreign.OTHER, " ").replace("…", " ")).strip()
+    return t if re.search(r"\w", t) else ""
 
 
 SESSIONS = {}
@@ -327,8 +347,9 @@ async def handler(ws):
             pcm = pending.popleft()
             for ev in await loop.run_in_executor(POOL, sess.audio, pcm):
                 await send_json(ev)
-                ru = ev.get("ru") or ""
-                if ev.get("t") == "final" and voices and ru.strip() and not ru.startswith("["): asyncio.create_task(speak(ev["id"], ru))
+                if ev.get("t") == "final" and voices:
+                    ru = voice_text(ev.get("ru") or "")
+                    if ru: asyncio.create_task(speak(ev["id"], ru))
         busy = False
 
     async def speak(cid, ru):
@@ -338,6 +359,7 @@ async def handler(ws):
         if pcm:
             await send_json({"t": "voice", "id": cid, "sr": 16000, "pcm": pcm})
             if sess is not None and sess.lab.aec: sess.lab.voice(np.frombuffer(base64.b64decode(pcm), "<i2"))
+        else: await send_json({"t": "voice", "id": cid, "err": f"{engine}: no speech"})
         if sess is not None: sess.note(t="voice", id=cid, engine=engine, voice=voice, ok=bool(pcm), ms=round((time.time() - t0) * 1000))
 
     hb = asyncio.create_task(heartbeat())
@@ -359,6 +381,7 @@ async def handler(ws):
                 device = str(d.get("device", device))[:40]; mode = d.get("mode", mode) if d.get("mode") in ("call", "meeting") else mode
                 if "other_gender" in d: other = d["other_gender"] if d["other_gender"] in ("m", "f") else None
                 if isinstance(d.get("voice"), dict): voices = {g: str(v)[:20] for g, v in d["voice"].items() if g in ("f", "m")}
+                if voices: loop.run_in_executor(VOICE_POOL, warm_voice)
                 await send_json({"t": "ready", "session": sid, "mt_device": MODELS.mt_name})
             elif d.get("t") == "lab":
                 lab_wanted.update(d)
