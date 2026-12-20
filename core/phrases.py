@@ -15,6 +15,11 @@ import append_live, clause_mt, final_asr, foreign, invented, live_text as lt, me
 
 RATE = 16000
 PAUSE_S = float(os.environ.get("TIRGUM_PAUSE", "0.8"))        # the phone's LiveSettings.pause
+# A call ends its phrases sooner than a meeting: people answer each other, a speaker on a stage thinks in mid-sentence.
+# Measured on four calls of 20.12, 3 s and 2 s of join against 1 s and 1 s: the translation 1.4-2.0 s after the voice
+# (median) instead of 2.0-3.3 s, 6 phrases torn instead of 4. 0.8 s is no faster and tears 10.
+CALL_PAUSE_S = float(os.environ.get("TIRGUM_CALL_PAUSE", "1.0"))
+CALL_JOIN = 1.0
 FINAL_MT_WAIT = 3.0                 # s: past this a settled card keeps Bergamot's text and its `final` goes out
 # dB over the noise floor that count as speech in a meeting (xl_worker.OVER_DB, 8, in a call). In the quiet hall of 14.12
 # only 3 % of the chunks were 8 dB over the floor, and 128 phrases of 10 minutes were dropped as noise (T-711, 20.12).
@@ -55,7 +60,8 @@ class Phrases:
         self.mode = mode
         self.stream = rec.create_stream(); self.stream_start = 0.0
         self.pz = xl_worker.Pause(MEETING_OVER_DB if mode == "meeting" else xl_worker.OVER_DB); self.pz_floor_set = False
-        self.pause = PAUSE_S                                          # the sound lab may change it for this session
+        # the sound lab may change both for this session (set_timing)
+        self.pause, join = (CALL_PAUSE_S, CALL_JOIN) if mode == "call" else (PAUSE_S, append_live.SERVER_JOIN)
         self.samples = 0; self.arrivals = []; self.arrival_t = []     # audio seconds at each chunk's end -> when it came
         self.voiced = []                                              # each chunk loud enough to be speech (xl_worker.Pause)
         self.over = []                                                # each chunk's level over the noise floor, dB
@@ -68,7 +74,7 @@ class Phrases:
         # a pause holds a card without its full stop for the sentence's next word (append_live.SERVER_JOIN, 17.12: the
         # phrases of a lecture came out torn at every pause of 0.8 s; join 0 had closed them at once)
         self.live = append_live.AppendLive(self.mt, self._on_card, self.audio_now, trace=self._trace, on_partial=self._on_partial,
-                                           join=append_live.SERVER_JOIN, hold=append_live.SERVER_HOLD)
+                                           join=join, hold=append_live.SERVER_HOLD)
         if foreign is not None: self.live.not_menu = foreign.not_menu
         self.last_partial = None; self.last_cards = {}
         self.pending_mt = {}                                          # card id -> (card, Hebrew, the final translation's Future, when sent)

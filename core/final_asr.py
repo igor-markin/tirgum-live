@@ -42,6 +42,14 @@ TIMEOUT_S = 15.0                    # one phrase; past this the worker is taken 
 DEFAULT_PROMPT = "שיחת טלפון עם מוקד שירות. אנא הקישו את המספר."
 
 
+def call_prompt(prompt, names):
+    """The call prompt with the owner's names greeted first, so that Whisper writes them as they are: without it a name it
+    does not expect became another word in 3 of 3 phrases of a call (20.12), with it none did. At the end of the prompt the
+    same words came out of 7 of 194 phrases that had no name; at the start, of none. `names`: "A, B" (TIRGUM_OWNER_NAMES)."""
+    names = [n for n in (x.strip() for x in names.split(",")) if n]
+    return f"שלום {', '.join(names)}. {prompt}".strip() if names else prompt
+
+
 # ------------------------------------------------------------------ the checks (plain Python, the server's side)
 _MARKS = re.compile(r"[^\w\s]|_")
 
@@ -133,7 +141,7 @@ class FinalAsr:
         self.model = model or os.environ.get("TIRGUM_FINAL_MODEL") or DEFAULT_MODEL
         self.min_speech = float(os.environ.get("TIRGUM_FINAL_MIN_SPEECH", "0.5")) if min_speech is None else min_speech
         self.max_cer = float(os.environ.get("TIRGUM_FINAL_MAX_CER", "0.5")) if max_cer is None else max_cer
-        self.prompt = os.environ.get("TIRGUM_FINAL_PROMPT", DEFAULT_PROMPT).strip()
+        self.prompt = call_prompt(os.environ.get("TIRGUM_FINAL_PROMPT", DEFAULT_PROMPT).strip(), os.environ.get("TIRGUM_OWNER_NAMES", ""))
         self.log = log; self.lock = threading.Lock(); self.n = 0; self.dead = ""
         if not os.path.isfile(self.python): raise RuntimeError(f"no MLX Python at {self.python} (TIRGUM_FINAL_PY)")
         err = open(os.path.join(HERE, "final_asr.log"), "a")
