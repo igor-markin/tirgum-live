@@ -4,7 +4,7 @@
 """
 import unittest
 
-import append_live, menu_words
+import append_live, final_asr, menu_words
 from clause_mt import Result
 
 
@@ -147,6 +147,40 @@ class HeardPress(unittest.TestCase):
         self.assertEqual(menu_words.presses("אנא קישו אחת."), 1)
         self.assertEqual(menu_words.presses("ענק אישור אחת."), 1)
         self.assertEqual(menu_words.presses("ענק גדול אחד."), 0)
+
+
+class MisheardPress(unittest.TestCase):
+    """*3555, 20.12: the number went to the next item when «הקישו» was misheard."""
+    def test_item_ends_with_its_button(self):
+        cards = Stream().say("למוקד המידע, אנא הקיש שהוא 3, לייעוץ רפואי ומרשמים. נאנה הקיש ארבעה, להזמנת תרופות, אנא הקישו 5.").cards()
+        self.assertEqual(cards, ["למוקד המידע, אנא הקיש שהוא 3,", "לייעוץ רפואי ומרשמים. נאנה הקיש ארבעה,",
+                                 "להזמנת תרופות, אנא הקישו 5."])
+
+    def test_forms(self):
+        for heard, said in (("נא לה קיש 4,", "נא להקיש 4,"), ("אנא, כי שהוא שמונה.", "אנא הקישו 8."),
+                            ("הנארקי שהוא שמונה", "אנא הקישו 8"), ("אנא קישוטי שעה,", "אנא הקישו 9,")):
+            self.assertEqual(menu_words.fix(heard), said)
+
+    def test_ordinary_words_stay(self):
+        for text in ("הוא הקיש שהוא עסוק", "אמרו לו כשהוא שלח", "קישוטי החג יפים"):
+            self.assertEqual(menu_words.fix(text), text)
+
+    def test_for_translator(self):
+        self.assertEqual(menu_words.for_translator("נאנה הקיש ארבעה,"), "אנא הקישו 4,")
+        for text in ("לשמיעה חוזרת, אנא הקישו אפס.", "יש לי שלוש שאלות."): self.assertEqual(menu_words.for_translator(text), text)
+
+
+class WordAfterTheButton(unittest.TestCase):
+    """Whisper hears the next item's first word («חדש») after the number: the draft says «שמונה», Whisper «8»."""
+    def words(self, *texts): return [[" " + t, .3 * i, .3 * i + .3] for i, t in enumerate(texts)]
+
+    def test_dropped(self):
+        ws = self.words("להזמנת", "תרופות", "אנא", "הקישו", "8", "חדש")
+        self.assertEqual(final_asr.trim(ws, -1e9, 1.75, draft="להזמנת תרופות אנא הקישו שמונה"), ("להזמנת תרופות אנא הקישו 8", ["חדש"]))
+
+    def test_number_stays(self):
+        ws = self.words("אנא", "הקישו", "כוכבית", "1")
+        self.assertEqual(final_asr.trim(ws, -1e9, 1.2, draft="אנא הקישו כוכבית אחת"), ("אנא הקישו כוכבית 1", []))
 
 
 if __name__ == "__main__":
