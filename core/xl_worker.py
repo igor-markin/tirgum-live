@@ -21,7 +21,8 @@ from resamp import Down
 M = os.path.join(HERE, "models")
 OUT_LOCK = threading.Lock()
 TTS_DIR = tempfile.mkdtemp(prefix="xl-tts-")
-VOICE_DB = -50.0                               # a 100 ms chunk louder than this (and 8 dB over the noise floor) is speech
+VOICE_DB = -50.0                               # a 100 ms chunk louder than this (and OVER_DB over the noise floor) is speech
+OVER_DB = 8.0
 MIN_SPEECH_S = 0.35                             # Direction B: less loud speech than this is not a phrase
 PAUSE_S = 0.5                                  # this much silence after speech ends the phrase
 # The ivrit-ai zipformer decodes in fixed 1.28 s chunks, so its own endpoint comes 1.5-2 s after speech ends.
@@ -85,14 +86,16 @@ def ru_recognizer():
 
 
 class Pause:
-    """Energy endpoint on 16 kHz chunks: speech = louder than VOICE_DB and 8 dB over a slow noise floor."""
-    def __init__(self):
-        self.floor = -90.0; self.sil = 0.0; self.spoke = False; self.t_voice = 0.0; self.voiced_s = 0.0
+    """Energy endpoint on 16 kHz chunks: speech = louder than VOICE_DB and `over` dB over a slow noise floor."""
+    def __init__(self, over=OVER_DB):
+        self.over = over
+        self.floor = -90.0; self.sil = 0.0; self.spoke = False; self.t_voice = 0.0; self.voiced_s = 0.0; self.lvl = -120.0
 
     def step(self, y, t_in):
         lvl = 20 * np.log10(np.sqrt(np.mean(y.astype(np.float64) ** 2)) + 1e-9) if len(y) else -120.0
+        self.lvl = lvl
         self.floor = lvl if lvl < self.floor else self.floor + 0.02 * (lvl - self.floor)
-        voiced = lvl > max(VOICE_DB, self.floor + 8)
+        voiced = lvl > max(VOICE_DB, self.floor + self.over)
         if voiced: self.t_voice = t_in; self.sil = 0.0; self.spoke = True; self.voiced_s += len(y) / 16000
         else: self.sil += len(y) / 16000
         return voiced
