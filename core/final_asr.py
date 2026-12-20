@@ -83,10 +83,14 @@ def trim(words, own_start, own_end, prev_tail="", next_head="", draft=""):
     not have heard yet when this one closes, and the zipformer's last word comes 0.05-0.5 s late, so time alone lets the
     next word in. From the start, the same against `own_start` (the previous card's last word) and its last words
     (`prev_tail`); words before the draft's first one stay (the zipformer may have lost them). Returns (text, dropped)."""
+    import menu_words                              # the server's side only: the worker's Python (-I) does not see core/
     ws = [list(w) for w in words]
     is_word = lambda w: bool(norm(w[0]))
     dropped = []
-    dw = norm(draft).split(); nh = norm(next_head).split(); pt = norm(prev_tail).split()
+    # a digit said and written is one word («שמונה» in the draft, «8» from Whisper): the draft's last word is found, and
+    # the next item's first word after it («… הקישו 8 חדש», *3555) goes
+    key = lambda text: ' '.join(menu_words.DIGITS.get(x, x) for x in norm(text).split())
+    dw = key(draft).split(); nh = key(next_head).split(); pt = key(prev_tail).split()
 
     def last_word():
         for i in range(len(ws) - 1, -1, -1):
@@ -95,13 +99,13 @@ def trim(words, own_start, own_end, prev_tail="", next_head="", draft=""):
     ends_draft = None                              # Whisper's word that ends the draft, among its last three words
     if dw:
         idx = [k for k, x in enumerate(ws) if is_word(x)][-3:]
-        ends_draft = next((k for k in reversed(idx) if norm(ws[k][0]) == dw[-1]), None)
+        ends_draft = next((k for k in reversed(idx) if key(ws[k][0]) == dw[-1]), None)
     while True:                                   # the end
         i = last_word()
         if i is None: break
-        w = norm(ws[i][0])
+        w = key(ws[i][0])
         late = ws[i][1] > own_end + TOLERANCE
-        tail = [norm(x[0]) for x in ws[:i + 1] if is_word(x)]
+        tail = [key(x[0]) for x in ws[:i + 1] if is_word(x)]
         echo = bool(nh) and w in nh[:2] and (not dw or dw[-1] != w) and len(tail) > 1
         after = ends_draft is not None and i > ends_draft
         if not (late or echo or after): break
@@ -110,7 +114,7 @@ def trim(words, own_start, own_end, prev_tail="", next_head="", draft=""):
     while True:                                   # the start
         i = next((k for k, x in enumerate(ws) if is_word(x)), None)
         if i is None: break
-        w = norm(ws[i][0])
+        w = key(ws[i][0])
         early = ws[i][2] < own_start + TOLERANCE
         echo = bool(pt) and w in pt[-2:] and (not dw or dw[0] != w) and sum(is_word(x) for x in ws) > 1
         if not (early or echo): break
