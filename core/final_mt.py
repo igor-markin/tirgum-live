@@ -43,6 +43,8 @@ TIMEOUT_S = 6.0                     # one phrase; past this the worker is taken 
 # Tencent's prompts (the Hy-MT3 model card); this 6-bit build has no chat template, so its format is written out here
 ASK = "Translate the following text into Russian. Note that you must ONLY output the translated result without any additional explanation:\n\n{he}"
 REFER = "Reference the following translations:\n{pairs}\n"
+# the phrases said just before, for the meaning only: their Hebrew, or their Hebrew and the Russian shown for them
+BEFORE = "For context only, this was said just before (do not translate it and do not repeat it):\n{said}\n\n"
 CHAT = "<\uff5chy_begin\u2581of\u2581sentence\uff5c><\uff5chy_User\uff5c>{user}<\uff5chy_Assistant\uff5c>"
 _HEBREW = re.compile(r"[֐-׿]")
 
@@ -100,7 +102,7 @@ class FinalMt:
             buf += ch
         return buf.decode()
 
-    def translate(self, he, terms=()):
+    def translate(self, he, terms=(), before=()):
         if self.dead: raise RuntimeError(self.dead)
         t_wait = time.time()
         with self.lock:
@@ -108,7 +110,8 @@ class FinalMt:
             if self.dead: raise RuntimeError(self.dead)
             self.n += 1; t0 = time.time()
             try:
-                self.p.stdin.write((json.dumps({"id": self.n, "he": he, "terms": [list(t) for t in terms]}, ensure_ascii=False) + "\n").encode()); self.p.stdin.flush()
+                self.p.stdin.write((json.dumps({"id": self.n, "he": he, "terms": [list(t) for t in terms],
+                                                **({"before": [list(b) for b in before]} if before else {})}, ensure_ascii=False) + "\n").encode()); self.p.stdin.flush()
                 line = self._read_line(TIMEOUT_S)
             except (BrokenPipeError, OSError) as e:
                 line = None; self.dead = f"worker: {e}"
@@ -135,9 +138,9 @@ def _engine(model_dir):
     model, tok = load(model_dir)
     greedy = make_sampler(temp=0.0)
 
-    def run(he, terms=()):
+    def run(he, terms=(), before=()):
         t0 = time.perf_counter()
-        prompt = CHAT.format(user=prompt_of(he, terms))
+        prompt = CHAT.format(user=prompt_of(he, terms, before))
         n_in = len(tok.encode(he))
         out = generate(model, tok, prompt=prompt, max_tokens=min(256, 3 * n_in + 24), sampler=greedy, verbose=False)
         ru = out.strip().split("\n")[0].strip()
@@ -158,21 +161,23 @@ def _engine_litert(model_path):
         c = m.get("content") if isinstance(m, dict) else getattr(m, "content", m)
         return "".join(x.get("text", "") for x in c if isinstance(x, dict)) if isinstance(c, list) else str(c)
 
-    def run(he, terms=()):
+    def run(he, terms=(), before=()):
         t0 = time.perf_counter()
         n_out = min(256, 3 * len(eng.tokenize(he)) + 24)
         conv = eng.create_conversation(thinking_config=nothink, sampler_config=greedy, max_output_tokens=n_out)
-        try: out = text_of(conv.send_message(prompt_of(he, terms), thinking_config=nothink, max_output_tokens=n_out))
+        try: out = text_of(conv.send_message(prompt_of(he, terms, before), thinking_config=nothink, max_output_tokens=n_out))
         finally: conv.close()
         ru = out.strip().split("\n")[0].strip()
         return {"ru": ru, "ms": round((time.perf_counter() - t0) * 1000, 1)}
     return run
 
 
-def prompt_of(he, terms=()):
-    """The user turn: Tencent's terminology prompt when the dictionary has terms for this phrase, its plain one otherwise."""
+def prompt_of(he, terms=(), before=()):
+    """The user turn: Tencent's terminology prompt when the dictionary has terms for this phrase, its plain one otherwise;
+    `before`: (Hebrew, Russian or "") of the phrases said just before it, first to last."""
+    said = "\n".join(f"{h} = {r}" if r else h for h, r in before)
     refer = REFER.format(pairs="".join(f"{a} translates to {b}\n" for a, b in terms)) if terms else ""
-    return refer + ASK.format(he=he.strip())
+    return refer + (BEFORE.format(said=said) if said else "") + ASK.format(he=he.strip())
 
 
 def worker(model_dir):
@@ -183,7 +188,7 @@ def worker(model_dir):
     out.write((json.dumps({"t": "ready", "load_s": round(time.time() - t, 1)}) + "\n").encode()); out.flush()
     for line in sys.stdin.buffer:
         head = json.loads(line)
-        try: r = {"id": head["id"], **run(head["he"], head.get("terms") or ())}
+        try: r = {"id": head["id"], **run(head["he"], head.get("terms") or (), head.get("before") or ())}
         except Exception as e: r = {"id": head["id"], "err": f"{type(e).__name__}: {e}"[:300]}
         out.write((json.dumps(r, ensure_ascii=False) + "\n").encode()); out.flush()
 

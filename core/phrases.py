@@ -24,6 +24,10 @@ FINAL_MT_WAIT = 3.0                 # s: past this a settled card keeps Bergamot
 # dB over the noise floor that count as speech in a meeting (xl_worker.OVER_DB, 8, in a call). In the quiet hall of 14.12
 # only 3 % of the chunks were 8 dB over the floor, and 128 phrases of 10 minutes were dropped as noise (T-711, 20.12).
 MEETING_OVER_DB = float(os.environ.get("TIRGUM_MEETING_OVER_DB", "3"))
+# Phrases before this one that the final translation is given as context in a meeting: Hebrew and the Russian shown for it, when
+# said no longer than CONTEXT_S before. Off: no gain was shown on two talks of 10 minutes (20.12, +0.8 chrF, 95 % -0.1..+1.8).
+MEETING_CONTEXT = int(os.environ.get("TIRGUM_MEETING_CONTEXT", "0"))
+CONTEXT_S = 30.0
 ME = "m"                                                        # LiveSettings.me: the owner, the one the call is translated to
 # Whisper's audio for a card (_span_audio), tried on replays of 16.12: it starts no earlier than SPAN_AFTER_PREV from the
 # previous card's last word (a little before it: a word's time is when the recognizer wrote it, about its end), and ends
@@ -73,6 +77,7 @@ class Phrases:
                                            join=join, hold=append_live.SERVER_HOLD)
         self.live.lexicon = lexicon                                  # not_hebrew.Lexicon, or None
         self.last_partial = None; self.last_cards = {}
+        self.said = {}                                                # card id -> (Hebrew, its Russian or "" while it is translated, end)
         self.pending_mt = {}                                          # card id -> (card, Hebrew, the final translation's Future, when sent)
 
     # ---- clocks ----
@@ -269,6 +274,12 @@ class Phrases:
         if not lt.says_something(out) or lt.has_hebrew(out): return ""
         return out
 
+    def _before(self, c):
+        """The phrases said just before the card c, for its final translation: [(Hebrew, Russian or "")], first to last."""
+        if self.mode != "meeting" or MEETING_CONTEXT < 1: return []
+        ids = [i for i in sorted(self.said) if i < c.id and c.start - self.said[i][2] < CONTEXT_S][-MEETING_CONTEXT:]
+        return [self.said[i][:2] for i in ids]
+
     # ---- the final translation (final_mt.py: Hy-MT3 or Gemma 4 E4B), in the background ----
     def _poll_mt(self, wait=False):
         """Settled cards whose final translation came (or is late): the better text replaces Bergamot's, then the card's
@@ -328,7 +339,11 @@ class Phrases:
             self.emit(ev)
         if c.settled and not c.sent_final and not hasattr(c, "mt_sent") and c.lang == "he" and lt.has_words(he):
             c.mt_sent = True
-            fut = self.translator.final_submit(menu_words.for_translator(he) if menu_words.ENABLED else he) if self.translator is not None else None
+            before = self._before(c)
+            fut = (self.translator.final_submit(menu_words.for_translator(he) if menu_words.ENABLED else he, *([before] if before else []))
+                   if self.translator is not None else None)
+            self.said[c.id] = (he, "", c.last_end())
+            if len(self.said) > 8: self.said.pop(min(self.said))
             if fut is not None: self.pending_mt[c.id] = (c, he, fut, self.wall())
         if c.settled and not c.sent_final and c.id not in self.pending_mt:
             c.sent_final = True; self.last_cards.pop(c.id, None)
@@ -345,4 +360,6 @@ class Phrases:
                       "reason": c.reason, "state": c.final_state, "audio_s": [round(c.start - append_live.FIRST_WORD, 2), round(c.last_end(), 2)]}
                 if getattr(c, "heard", None): ev["asr"] = "whisper"; ev["he_draft"] = c.hebrew_text()   # zipformer's, for the sound lab
                 self.note(**ev); self.emit(ev)
+                if c.id in self.said: self.said[c.id] = (he, ru, c.last_end())
+            if made_up or not lt.has_words(he): self.said.pop(c.id, None)
         self._send_partial()
