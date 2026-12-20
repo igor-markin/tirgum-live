@@ -5,29 +5,29 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import clause_mt, meeting_terms, phrases  # noqa: E402
 
 LIST = """# the conference
-מגדלור = маяк
+פעמון = колокол
 ראש עיר=мэр   # an office
 סטארט-אפ = стартап
-SSI = SSI
+QRX = QRX
 ארזים
-מגדלור = фонарь
+פעמון = звонок
 """
 
 
 class Terms(unittest.TestCase):
     def test_list(self):
-        self.assertEqual(meeting_terms.parse(LIST), [("מגדלור", "маяк"), ("ראש עיר", "мэр"), ("סטארט-אפ", "стартап"), ("SSI", "SSI"), ("ארזים", "")])
+        self.assertEqual(meeting_terms.parse(LIST), [("פעמון", "колокол"), ("ראש עיר", "мэр"), ("סטארט-אפ", "стартап"), ("QRX", "QRX"), ("ארזים", "")])
         self.assertEqual(meeting_terms.parse(""), [])
 
-    def test_hotwords(self):                     # Hebrew letters only, and no SSI
+    def test_hotwords(self):                     # Hebrew letters only, and no QRX
         t = meeting_terms.parse(LIST)
-        self.assertEqual(meeting_terms.hotwords(t, 1.5), "מגדלור :1.5/ראש עיר :1.5/סטארט אפ :1.5/ארזים :1.5")
+        self.assertEqual(meeting_terms.hotwords(t, 1.5), "פעמון :1.5/ראש עיר :1.5/סטארט אפ :1.5/ארזים :1.5")
         self.assertEqual(meeting_terms.hotwords(t, 0), ""); self.assertEqual(meeting_terms.hotwords([], 1.5), "")
 
     def test_pairs(self):                        # with a prefix too; a term without a Russian is not one
         t = meeting_terms.parse(LIST)
-        self.assertEqual(meeting_terms.pairs(t, "המגדלור של ארזים היה ראש עיר."), [("מגדלור", "маяк"), ("ראש עיר", "мэр")])
-        self.assertEqual(meeting_terms.pairs(t, "שלום לכולם"), []); self.assertEqual(meeting_terms.pairs([], "מגדלור"), [])
+        self.assertEqual(meeting_terms.pairs(t, "הפעמון של ארזים היה ראש עיר."), [("פעמון", "колокол"), ("ראש עיר", "мэр")])
+        self.assertEqual(meeting_terms.pairs(t, "שלום לכולם"), []); self.assertEqual(meeting_terms.pairs([], "פעמון"), [])
 
 
 class Session(unittest.TestCase):
@@ -50,7 +50,7 @@ class Session(unittest.TestCase):
         return p, made
 
     def test_meeting(self):
-        p, made = self.streams("meeting"); self.assertIn("מגדלור", made[0]["hotwords"]); self.assertEqual(len(p.terms), 5)
+        p, made = self.streams("meeting"); self.assertIn("פעמון", made[0]["hotwords"]); self.assertEqual(len(p.terms), 5)
 
     def test_call(self):
         p, made = self.streams("call"); self.assertEqual((made, p.terms), ([{}], []))
@@ -69,14 +69,14 @@ class Translation(unittest.TestCase):
 
         class Final:
             dead = ""
-            def translate(self, he, terms=()): asked.append(list(terms)); return {"ru": "Маяк в Маккаби."}
+            def translate(self, he, terms=()): asked.append(list(terms)); return {"ru": "Колокол в Маккаби."}
 
         class Dictionary:
-            def pairs(self, text): return [("מגדלור", "прожектор"), ("מכבי", "Маккаби")]
+            def pairs(self, text): return [("פעמון", "бубенец"), ("מכבי", "Маккаби")]
             def mark(self, text): return text, []
         tr = clause_mt.Translator(lambda t, s, d: list(t), Dictionary(), "fake", final=Final())
-        tr.final_submit("המגדלור של מכבי.", [("מגדלור", "маяк")]).result(5)
-        self.assertEqual(asked, [[("מגדלור", "маяк"), ("מכבי", "Маккаби")]])
+        tr.final_submit("הפעמון של מכבי.", [("פעמון", "колокол")]).result(5)
+        self.assertEqual(asked, [[("פעמון", "колокол"), ("מכבי", "Маккаби")]])
 
 
 if __name__ == "__main__":

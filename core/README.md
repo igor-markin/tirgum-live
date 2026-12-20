@@ -42,7 +42,7 @@ Autostart: `./install-autostart.sh` installs a launchd LaunchAgent (`com.markin.
 - Access: only through Tailscale Serve, only logins listed in `allow.txt` or `TIRGUM_ALLOW` (the
   `Tailscale-User-Login` header). The server listens on 127.0.0.1 only. Funnel is never used.
 - Several devices at once: the models are loaded once; each connection has its own recognizer stream. A new
-  connection is refused (`busy`, with the reason) over `TIRGUM_MAX_SESSIONS` (4) or below `TIRGUM_MIN_FREE_MB` (600) of
+  connection is refused (`busy`, with the reason) over `TIRGUM_MAX_SEQRXONS` (4) or below `TIRGUM_MIN_FREE_MB` (600) of
   free memory.
 - The Mac says `hb` every second; the phone shows «Мак недоступен» after 3 s of silence and reconnects by itself.
   A backlog over 3 s on the Mac is dropped, not queued.
@@ -146,7 +146,7 @@ for example `TIRGUM_FINAL_ASR=whisper`. `run-server.sh` reads that file. Then re
 `core/meeting-terms.txt` (not committed; `meeting_terms.py`) lists names and words expected in a meeting, a term a line: Hebrew,
 then `=` and its Russian if the translator should be told it. It is read when a meeting's session starts; calls do not use it.
 
-    מגדלור = маяк
+    פעמון = колокол
     ראש עיר = мэр
 
 The zipformer takes the terms as hotwords only with its word pieces, `core/models/he-zipformer/bpe.vocab`, made once from the
