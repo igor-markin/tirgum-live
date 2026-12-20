@@ -77,10 +77,10 @@ class Engine(unittest.TestCase):
         w = self.server.TtsWorker("none", "no_such_script.py", "NO_SUCH_PY", "/nonexistent/python")
         w.warm(); self.assertTrue(w.dead); self.assertIsNone(w.say("Да.", "xenia"))
 
-    def test_the_other_language_mark_is_not_read(self):
+    def test_not_hebrew_is_not_read(self):
         s = self.server
-        self.assertEqual(s.voice_text("[другой язык] Для обслуживания нажмите три"), "Для обслуживания нажмите три")
-        self.assertEqual(s.voice_text("[другой язык]"), "")
+        self.assertEqual(s.voice_text("не иврит"), "")
+        self.assertEqual(s.voice_text("Это не иврит."), "Это не иврит.")
         self.assertEqual(s.voice_text("…"), "")
         self.assertEqual(s.voice_text("Нажмите 1."), "Нажмите 1.")
 

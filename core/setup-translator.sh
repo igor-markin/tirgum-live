@@ -1,10 +1,9 @@
 #!/bin/sh
-# The translator of the core server (mt_bergamot.py) and the language check's word lists (foreign.py), on this Mac:
+# The translator of the core server (mt_bergamot.py) and the Hebrew word list (not_hebrew.py), on this Mac:
 #   1. Firefox's translator engine (mozilla/translations, inference/, the commit Hebrew Live for Android 0.35 builds),
 #      built as libbergamot_c.dylib (bergamot/CMakeLists.txt; needs cmake, ninja or make, and Xcode's clang);
 #   2. Mozilla's models: tiny he→en 1.0 and en→ru 3.0 from Firefox's CDN, each file checked by SHA-256;
-#   3. the most frequent words of Hebrew, Russian and English (FrequencyWords, CC BY-SA 4.0) as Hebrew Live for Android
-#      ships them.
+#   3. the most frequent words of Hebrew (FrequencyWords, CC BY-SA 4.0) as Hebrew Live for Android ships them.
 # Nothing it fetches is committed (see .gitignore). The shared dictionary and the word list are private and are not
 # fetched here: see README.md.
 set -eu
@@ -43,8 +42,6 @@ enru vocab.spm fcd0f93e-defa-4990-9592-370fb368e81d.spm 56ee63e14e8cb926c394242a
 EOF
 
 mkdir -p lex
-for l in he ru en; do
-    [ -s "lex/$l.txt" ] || curl -fsSL -o "lex/$l.txt" \
-        "https://raw.githubusercontent.com/igor-markin/tirgum-live-mobile/$MOBILE_COMMIT/app/src/main/assets/lex/$l.txt"
-done
+[ -s lex/he.txt ] || curl -fsSL -o lex/he.txt \
+    "https://raw.githubusercontent.com/igor-markin/tirgum-live-mobile/$MOBILE_COMMIT/app/src/main/assets/lex/he.txt"
 ./venv/bin/python -c "import mt_bergamot as m; print(m.Bergamot()('שלום וברוכים הבאים'))"

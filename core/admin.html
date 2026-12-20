@@ -264,7 +264,7 @@ async function refresh() {
     ["Whisper (второй проход)", onOff(f) +
       `<div class="small muted">${esc(f.info === "off" ? "не включён в настройках" : f.info)}</div>`],
     ["Hy-MT3 (чистовой перевод)", onOff(fm) + `<div class="small muted">${esc(fm.info === "off" ? "не включён в настройках" : fm.info)}</div>`],
-    ["Проверка русского/английского", m.foreign ? badge("ok", "✓", "включена") : badge("info", "○", "выключена")],
+    ["Пометка «не иврит»", m.not_hebrew ? badge("ok", "✓", "включена") : badge("info", "○", "выключена")],
     ["Словарь", esc(dic)],
   ].map(([k, x]) => `<div class="kv"><b>${k}</b>${x}</div>`).join("");
   $("#logpath").textContent = d.log_path;
@@ -350,8 +350,8 @@ $("#btn-apply").onclick = () => saveSettings(true);
 
 // ---------- calls
 const REASON = {sentence: "конец предложения", silence: "тишина", pause: "пауза", clause: "граница части фразы", length: "длинная речь", stopped: "звонок закончился"};
-const STATE = {same: "перевод не изменился", replaced: "перевод уточнён", kept: "оставлен черновик", skipped: "без уточнения"};
-const REJ = {short: "мало речи", far: "слишком не похоже на зипформер", same: "то же самое, что у зипформера", empty: "Whisper ничего не услышал", mt: "не удалось перевести", error: "ошибка Whisper", menu: "потерял «нажмите» из меню"};
+const STATE = {same: "перевод не изменился", replaced: "перевод уточнён", kept: "оставлен черновик", skipped: "без уточнения", not_hebrew: "не иврит"};
+const REJ = {short: "мало речи", far: "слишком не похоже на зипформер", same: "то же самое, что у зипформера", empty: "Whisper ничего не услышал", mt: "не удалось перевести", error: "ошибка Whisper", menu: "потерял «нажмите» из меню", "not hebrew": "не иврит"};
 const MTWHY = {names: "потерял название из словаря", same: "тот же перевод", short: "короче черновика", mismatch: "слова не сходятся с ивритом", empty: "пустой", late: "не успел",
                error: "ошибка", numbers: "числа не сходятся", hebrew: "остался иврит", length: "странная длина"};
 const WHO = {m: "👨 мужчина", f: "👩 женщина", null: "угадывать по ивриту"};

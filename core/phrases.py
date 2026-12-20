@@ -11,7 +11,7 @@ import numpy as np
 
 import regex as re
 import translator_text as tt
-import append_live, clause_mt, final_asr, foreign, invented, live_text as lt, menu_words, voice_pitch, weekday_guard, xl_worker
+import append_live, clause_mt, final_asr, invented, live_text as lt, menu_words, voice_pitch, weekday_guard, xl_worker
 
 RATE = 16000
 PAUSE_S = float(os.environ.get("TIRGUM_PAUSE", "0.8"))        # the phone's LiveSettings.pause
@@ -42,17 +42,13 @@ def recognizer():
 
 
 
-def covered(pieces):
-    """Seconds that foreign.Check pieces (lang, text, start, end) cover."""
-    return sum(p[3] - p[2] for p in pieces)
-
 class Phrases:
     """`emit(event)` gets the client's JSON events; `note(**fields)` writes the session log. `rec`: the shared recognizer,
     `asr_lock` guards it; `translator`: the shared clause_mt.Translator. `wall()` is the clock events are stamped with."""
 
-    def __init__(self, rec, asr_lock, translator, emit, note, mode="call", wall=time.time, foreign=None, final=None):
+    def __init__(self, rec, asr_lock, translator, emit, note, mode="call", wall=time.time, lexicon=None, final=None):
         self.rec, self.asr_lock, self.emit, self.note, self.wall = rec, asr_lock, emit, note, wall
-        self.translator = translator; self.foreign = foreign          # foreign.Check, or None
+        self.translator = translator
         self.final = final                                            # final_asr.FinalAsr (Whisper's final pass), or None
         self.card_ends = {}                                           # closed card id -> its last word's end (audio s)
         self.card_texts = {}                                          # settled card id -> its Hebrew as shown
@@ -75,7 +71,7 @@ class Phrases:
         # phrases of a lecture came out torn at every pause of 0.8 s; join 0 had closed them at once)
         self.live = append_live.AppendLive(self.mt, self._on_card, self.audio_now, trace=self._trace, on_partial=self._on_partial,
                                            join=join, hold=append_live.SERVER_HOLD)
-        if foreign is not None: self.live.not_menu = foreign.not_menu
+        self.live.lexicon = lexicon                                  # not_hebrew.Lexicon, or None
         self.last_partial = None; self.last_cards = {}
         self.pending_mt = {}                                          # card id -> (card, Hebrew, the final translation's Future, when sent)
 
@@ -151,10 +147,9 @@ class Phrases:
         rec = self.rec
         self.samples += len(y)
         audio_s = self.samples / RATE
-        if self.foreign is not None or self.final is not None:
-            self.buf = np.concatenate([self.buf, y])
-            if len(self.buf) > BUF_S * RATE * 1.5:
-                cut = len(self.buf) - BUF_S * RATE; self.buf = self.buf[cut:]; self.buf_start += cut / RATE
+        self.buf = np.concatenate([self.buf, y])
+        if len(self.buf) > BUF_S * RATE * 1.5:
+            cut = len(self.buf) - BUF_S * RATE; self.buf = self.buf[cut:]; self.buf_start += cut / RATE
         self.clock = self.wall() - audio_s
         self.arrivals.append(audio_s); self.arrival_t.append(self.wall())
         self.voiced.append(self.pz.step(y, self.wall())); self.over.append(self.pz.lvl - self.pz.floor)
@@ -172,11 +167,11 @@ class Phrases:
                 r = rec.get_result_all(self.stream)
             endpoint = True
         if endpoint:
-            self.live.collect(list(r.tokens), list(r.timestamps), self.stream_start, True, final=True, reason="silence", pause=True)
+            self.live.collect(list(r.tokens), list(r.timestamps), self.stream_start, True, final=True, reason="silence", pause=True, log_probs=r.ys_probs)
             with self.asr_lock: self.stream = rec.create_stream()
             self.stream_start = audio_s; self.live.stream_reset(); self.pz.spoke = False; self.pz.voiced_s = 0.0
         else:
-            self.live.collect(list(r.tokens), list(r.timestamps), self.stream_start, decoded)
+            self.live.collect(list(r.tokens), list(r.timestamps), self.stream_start, decoded, log_probs=r.ys_probs)
         self.live.tick()
         self._poll_mt()
 
@@ -185,55 +180,9 @@ class Phrases:
             self.stream.input_finished()
             while self.rec.is_ready(self.stream): self.rec.decode_stream(self.stream)
             r = self.rec.get_result_all(self.stream)
-        self.live.collect(list(r.tokens), list(r.timestamps), self.stream_start, True, final=True, reason="stopped")
+        self.live.collect(list(r.tokens), list(r.timestamps), self.stream_start, True, final=True, reason="stopped", log_probs=r.ys_probs)
         self.live.finish("stopped")
         self._poll_mt(wait=True)
-
-    def _languages(self, c, he, ru):
-        """The phrase's Russian with what was said in Russian or English (foreign.py), and those pieces."""
-        f = self.foreign
-        if f is None or c.lang != "he" or not f.suspect(he): return ru, []
-        # a menu's «אנא הקישו שמונה» is Hebrew, whatever Whisper hears in it (17.12 17:27: «Analk is us money»)
-        if append_live.PRESS_HE.search(he) and re.search(r"\d|כוכבית|סולמית", tt.hebrew(he)) and f.lexicon.hebrew(he) >= foreign.MENU_HEBREW:
-            return ru, []
-        # mostly Hebrew words, or a single word: the phrase is Hebrew, whatever Whisper hears in it. Every call recorded so
-        # far (17.12): the real other-language phrases scored 0.5 or less with 3+ words («English Press 4», the Russian
-        # menu); the false ones 0.6 or more, or one word («רגע,» → «I got you», «ניב יצחקי, בבקשה» → «Nibitzaki me la
-        # casa», «ניר?» → «What about near?»)
-        # (18:51: «בתוך לינקדאין», 0.5 and two words, → «Да, верх, связанный с.»: fewer than three words stay Hebrew too)
-        if f.lexicon.hebrew(he) >= foreign.MENU_HEBREW or len(he.split()) < 3: return ru, []
-        a = max(self.buf_start, c.start - append_live.FIRST_WORD - .3); b = c.last_end() + .3
-        audio = self.buf[int((a - self.buf_start) * RATE):int((b - self.buf_start) * RATE)]
-        if len(audio) < RATE // 2: return ru, []
-        t0 = time.time()
-        try: found = f.heard(audio, a)
-        except Exception as e:
-            self.note(t="err", msg=f"language check: {e}"); return ru, []
-        alien = foreign.not_hebrew(f.lexicon, he)
-        if alien and covered(found) < foreign.CARD_SHARE * (b - a):
-            try:
-                again = f.heard_between_pauses(audio, a)
-                if covered(again) > covered(found): found = again
-            except Exception as e:
-                self.note(t="err", msg=f"language check by pauses: {e}")
-        if not found:
-            if not alien: return ru, []
-            self.note(t="language", card=c.id, he=he, hebrew_score=round(f.lexicon.hebrew(he), 2), share=0.0, whole=True,
-                      not_hebrew=True, lines=[], ru_hebrew=ru, ms=round((time.time() - t0) * 1000))
-            return foreign.OTHER, []
-        lines = []
-        for lang, text, s0, s1 in found:
-            lines.append({"lang": lang, "text": text, "ru": text if lang == "ru" else self.translator.translate_text(text, "en", "ru"),
-                          "audio_s": [round(s0, 2), round(s1, 2)]})
-        share = sum(l["audio_s"][1] - l["audio_s"][0] for l in lines) / max(1.0, b - a)
-        score = f.lexicon.hebrew(he)
-        whole = share >= foreign.CARD_SHARE or alien
-        if whole:
-            c.lang = max({l["lang"] for l in lines}, key=lambda g: sum(x["audio_s"][1] - x["audio_s"][0] for x in lines if x["lang"] == g))
-        out = foreign.shown(ru, lines, share, alien)
-        self.note(t="language", card=c.id, he=he, hebrew_score=round(score, 2), share=round(share, 2), whole=whole,
-                  not_hebrew=alien, lines=lines, ru_hebrew=ru, ms=round((time.time() - t0) * 1000))
-        return out.strip(), lines
 
     # ---- events ----
     def _trace(self, ev, d):
@@ -267,7 +216,7 @@ class Phrases:
         the zipformer's when there was enough speech and the two hearings are close. Every try is logged (final_asr)."""
         c.heard = None
         he = c.hebrew_text()
-        if c.lang != "he" or not lt.has_words(he): return
+        if not lt.has_words(he): return
         f = self.final; a, b, audio = self._span_audio(c)
         voiced = self.voiced_seconds(a, b)
         log = dict(t="final_asr", card=c.id, he_zipformer=he, voiced_s=round(voiced, 2), audio_s=[round(a, 2), round(b, 2)])
@@ -287,7 +236,9 @@ class Phrases:
             if dropped: log.update(he_whisper_all=r["text"], dropped=dropped)
         log.update(he_whisper=heard, ms=r.get("wall_ms"), wait_ms=r.get("wait_ms"), enc_ms=r.get("enc_ms"), dec_ms=r.get("dec_ms"),
                    draft_tokens=[r.get("accepted"), r.get("tokens")])
-        ok, why, d = final_asr.decide(he, heard, f.max_cer)
+        if c.lang != "he":          # not Hebrew (not_hebrew.py), unless Whisper hears a menu's button in it
+            ok, why, d = menu_words.presses(heard) > 0, "not hebrew", None
+        else: ok, why, d = final_asr.decide(he, heard, f.max_cer)
         log["cer"] = None if d is None else round(d, 3)
         if ok and final_asr.norm(heard) == final_asr.norm(he): ok, why = False, "same"
         if ok and menu_words.ENABLED and menu_words.presses(heard) < menu_words.presses(he):
@@ -298,6 +249,7 @@ class Phrases:
             if not ru: ok, why = False, "mt"
         self.note(**log, used=ok, rejected=why or None, ru_zipformer=c.russian_text(), ru_whisper=ru or None)
         if ok: c.heard = heard; c.refined = ru
+        if ok and c.lang != "he": c.lang = "he"; c.final_state = "replaced"
 
     def _translate_heard(self, c, text):
         """The whole phrase as Whisper heard it, translated as the final pass translates a card (append_live._refine)."""
@@ -389,10 +341,8 @@ class Phrases:
             elif made_up:
                 self.note(t="invented", id=c.id, he=he, ru=ru, why=made_up, he_whisper=getattr(c, "second", None), loud_db=round(loud, 1))
             elif lt.has_words(he):
-                ru, lines = self._languages(c, he, ru)
                 ev = {"t": "final", "id": c.id, "he": he, "ru": ru, "t_voice_end": self.wall_at(c.last_end()), "t_ru": self.wall(),
                       "reason": c.reason, "state": c.final_state, "audio_s": [round(c.start - append_live.FIRST_WORD, 2), round(c.last_end(), 2)]}
-                if lines: ev["foreign"] = lines
                 if getattr(c, "heard", None): ev["asr"] = "whisper"; ev["he_draft"] = c.hebrew_text()   # zipformer's, for the sound lab
                 self.note(**ev); self.emit(ev)
         self._send_partial()

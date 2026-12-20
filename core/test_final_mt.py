@@ -117,33 +117,5 @@ class GemmaEngine(unittest.TestCase):
         self.assertIn("מכבי translates to Маккаби", p); self.assertTrue(p.endswith("אנא הקישו 2."))
 
 
-class MenuPress(unittest.TestCase):
-    """17.12 17:27: «אנא הקישו שמונה» went out as «Анальк - это деньги» (Whisper heard English in it)."""
-    def languages(self, he, score):
-        import phrases
-        heard = []
-        lex = types.SimpleNamespace(hebrew=lambda t: score)
-        f = types.SimpleNamespace(suspect=lambda t: True, lexicon=lex, heard=lambda a, o: heard.append(1) or [])
-        me = types.SimpleNamespace(foreign=f, buf_start=0.0, buf=[], note=lambda **k: None)
-        c = types.SimpleNamespace(lang="he", start=0.0, last_end=lambda: 1.0, id=1)
-        out = phrases.Phrases._languages(me, c, he, "Нажмите 8.")
-        return out, heard
-
-    def test_press_stays_hebrew(self):
-        self.assertEqual(self.languages("אנא הקישו שמונה.", .67), (("Нажмите 8.", []), []))
-
-    def test_all_hebrew_stays(self):      # «רגע,»: every word Hebrew
-        self.assertEqual(self.languages("רגע,", 1.0), (("Нажмите 8.", []), []))
-
-    def test_mostly_hebrew_stays(self):   # «ניב יצחקי, בבקשה» (0.67), «ניר?» (one word, 0.0)
-        self.assertEqual(self.languages("ניב יצחקי, בבקשה.", .67)[1], [])
-        self.assertEqual(self.languages("ניר?", 0.0)[1], [])
-        self.assertEqual(self.languages("בתוך לינקדאין", .5)[1], [])
-
-    def test_other_still_checked(self):   # no press, or hardly Hebrew: the language check runs as before
-        self.assertEqual(self.languages("לילכדמה בלורת אל-ערביה", .67)[0], ("Нажмите 8.", []))
-        self.assertEqual(self.languages("אנא הקישו שמונה.", .3)[0], ("Нажмите 8.", []))
-
-
 if __name__ == "__main__":
     unittest.main()

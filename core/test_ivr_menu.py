@@ -1,12 +1,10 @@
-"""Menu buttons and phrases that are not Hebrew. Synthetic text only (generic menu phrasing), no recorded speech.
+"""Menu buttons. Synthetic text only (generic menu phrasing), no recorded speech.
 
   ./venv/bin/python -m unittest test_ivr_menu
 """
 import unittest
 
-import numpy as np
-
-import append_live, final_asr, foreign, menu_words
+import append_live, final_asr, menu_words
 from clause_mt import Result
 
 
@@ -183,39 +181,6 @@ class WordAfterTheButton(unittest.TestCase):
     def test_number_stays(self):
         ws = self.words("אנא", "הקישו", "כוכבית", "1")
         self.assertEqual(final_asr.trim(ws, -1e9, 1.2, draft="אנא הקישו כוכבית אחת"), ("אנא הקישו כוכבית 1", []))
-
-
-class Stretches(unittest.TestCase):
-    def test_split_at_pauses(self):
-        rate = 16000; t = np.arange(int(1.5 * rate)) / rate
-        tone = (0.3 * np.sin(2 * np.pi * 300 * t)).astype(np.float32); gap = np.zeros(int(0.4 * rate), np.float32)
-        parts = foreign.stretches(np.concatenate([tone, gap, tone, gap, tone]))
-        self.assertEqual(len(parts), 3)
-        self.assertEqual(foreign.stretches(tone), [(0, len(tone))])
-
-    def test_short_stretch_joins(self):
-        rate = 16000; t = np.arange(int(0.4 * rate)) / rate
-        tone = (0.3 * np.sin(2 * np.pi * 300 * t)).astype(np.float32); gap = np.zeros(int(0.4 * rate), np.float32)
-        self.assertEqual(len(foreign.stretches(np.concatenate([tone, gap, tone, gap, tone]))), 1)
-
-
-class NotHebrew(unittest.TestCase):
-    LEX = foreign.Lexicon({"he": {"שלום", "רב", "אנא", "הקישו"}, "ru": {"для"}, "en": {"for"}})
-    RU = [{"lang": "ru", "text": "Для обслуживания нажмите три.", "ru": "Для обслуживания нажмите три.", "audio_s": [1.0, 3.0]}]
-
-    def test_not_hebrew(self):
-        self.assertTrue(foreign.not_hebrew(self.LEX, "אבג דהו זחט"))
-        self.assertFalse(foreign.not_hebrew(self.LEX, "שלום רב אבג"))
-        self.assertFalse(foreign.not_hebrew(self.LEX, "אבג דהו"))                 # too short to tell
-
-    def test_foreign_only(self):
-        self.assertEqual(foreign.shown("бессмыслица", self.RU, .4, True), "[другой язык] Для обслуживания нажмите три.")
-        self.assertEqual(foreign.shown("бессмыслица", [], 0.0, True), "[другой язык]")
-        self.assertEqual(foreign.shown("бессмыслица", self.RU, .6, True), "Для обслуживания нажмите три.")
-
-    def test_hebrew_with_russian_pieces_as_before(self):
-        self.assertEqual(foreign.shown("Привет.", self.RU, .4, False), "Привет. (по-русски: Для обслуживания нажмите три.)")
-        self.assertEqual(foreign.shown("Привет.", [], 0.0, False), "Привет.")
 
 
 if __name__ == "__main__":
