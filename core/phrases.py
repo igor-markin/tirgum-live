@@ -11,7 +11,7 @@ import numpy as np
 
 import regex as re
 import translator_text as tt
-import append_live, clause_mt, final_asr, foreign, live_text as lt, menu_words, voice_pitch, weekday_guard, xl_worker
+import append_live, clause_mt, final_asr, foreign, invented, live_text as lt, menu_words, voice_pitch, weekday_guard, xl_worker
 
 RATE = 16000
 PAUSE_S = float(os.environ.get("TIRGUM_PAUSE", "0.8"))        # the phone's LiveSettings.pause
@@ -21,6 +21,9 @@ PAUSE_S = float(os.environ.get("TIRGUM_PAUSE", "0.8"))        # the phone's Live
 CALL_PAUSE_S = float(os.environ.get("TIRGUM_CALL_PAUSE", "1.0"))
 CALL_JOIN = 1.0
 FINAL_MT_WAIT = 3.0                 # s: past this a settled card keeps Bergamot's text and its `final` goes out
+# dB over the noise floor that count as speech in a meeting (xl_worker.OVER_DB, 8, in a call). In the quiet hall of 14.12
+# only 3 % of the chunks were 8 dB over the floor, and 128 phrases of 10 minutes were dropped as noise (T-711, 20.12).
+MEETING_OVER_DB = float(os.environ.get("TIRGUM_MEETING_OVER_DB", "3"))
 ME = "m"                                                        # LiveSettings.me: the owner, the one the call is translated to
 # Whisper's audio for a card (_span_audio), tried on replays of 16.12: it starts no earlier than SPAN_AFTER_PREV from the
 # previous card's last word (a little before it: a word's time is when the recognizer wrote it, about its end), and ends
@@ -56,11 +59,12 @@ class Phrases:
         self.buf = np.zeros(0, np.float32); self.buf_start = 0.0      # the last BUF_S seconds of audio, for the language check
         self.mode = mode
         self.stream = rec.create_stream(); self.stream_start = 0.0
-        self.pz = xl_worker.Pause(); self.pz_floor_set = False
+        self.pz = xl_worker.Pause(MEETING_OVER_DB if mode == "meeting" else xl_worker.OVER_DB); self.pz_floor_set = False
         # the sound lab may change both for this session (set_timing)
         self.pause, join = (CALL_PAUSE_S, CALL_JOIN) if mode == "call" else (PAUSE_S, append_live.SERVER_JOIN)
         self.samples = 0; self.arrivals = []; self.arrival_t = []     # audio seconds at each chunk's end -> when it came
         self.voiced = []                                              # each chunk loud enough to be speech (xl_worker.Pause)
+        self.over = []                                                # each chunk's level over the noise floor, dB
         self.clock = None
         self.other = None                                             # the other side's gender as heard, or as the client set it
         self.pinned = False                                           # the client set it: no guess changes it
@@ -93,6 +97,11 @@ class Phrases:
             if self.voiced[i]: n += .1
             i += 1
         return n
+
+    def loudness(self, a, b):
+        """How far the audio between a and b (audio seconds) rises over the noise floor, dB: the chunks' 90th percentile."""
+        xs = self.over[bisect.bisect_left(self.arrivals, a):bisect.bisect_right(self.arrivals, b) + 1]
+        return float(np.percentile(xs, 90)) if xs else 0.0
 
     # ---- genders (ClauseMt) ----
     def _genders(self):
@@ -148,7 +157,7 @@ class Phrases:
                 cut = len(self.buf) - BUF_S * RATE; self.buf = self.buf[cut:]; self.buf_start += cut / RATE
         self.clock = self.wall() - audio_s
         self.arrivals.append(audio_s); self.arrival_t.append(self.wall())
-        self.voiced.append(self.pz.step(y, self.wall()))
+        self.voiced.append(self.pz.step(y, self.wall())); self.over.append(self.pz.lvl - self.pz.floor)
         with self.asr_lock:
             self.stream.accept_waveform(RATE, y)
             decoded = False
@@ -267,7 +276,7 @@ class Phrases:
         try: r = f.hear(audio, he, call=self.mode == "call")
         except Exception as e:
             self.note(**log, used=False, rejected="error", err=str(e)[:200]); return
-        heard = r["text"]
+        heard = c.second = r["text"]                 # what Whisper heard, taken or not (invented.py)
         if r.get("words"):          # not the neighbours' words that the audio margin let in
             prev = max((i for i in self.card_ends if i < c.id), default=None)
             own_start = self.card_ends[prev] - a if prev is not None else -1e9
@@ -367,14 +376,18 @@ class Phrases:
             self.emit(ev)
         if c.settled and not c.sent_final and not hasattr(c, "mt_sent") and c.lang == "he" and lt.has_words(he):
             c.mt_sent = True
-            fut = self.translator.final_submit(he) if self.translator is not None else None
+            fut = self.translator.final_submit(menu_words.for_translator(he) if menu_words.ENABLED else he) if self.translator is not None else None
             if fut is not None: self.pending_mt[c.id] = (c, he, fut, self.wall())
         if c.settled and not c.sent_final and c.id not in self.pending_mt:
             c.sent_final = True; self.last_cards.pop(c.id, None)
             span = (c.start - append_live.FIRST_WORD - .3, c.last_end() + .3)
+            loud = self.loudness(c.start - append_live.FIRST_WORD, c.last_end()) if self.mode == "meeting" else None
+            made_up = invented.reason(he, getattr(c, "second", None), loud) if self.mode == "meeting" and lt.has_words(he) else ""
             if lt.has_words(he) and self.voiced_seconds(*span) < xl_worker.MIN_SPEECH_S:
                 # «תודה רבה» from a quiet line: the recognizer's words where the line had no speech (as the panel drops them)
                 self.note(t="noise", id=c.id, he=he, ru=ru, voiced_s=round(self.voiced_seconds(*span), 2))
+            elif made_up:
+                self.note(t="invented", id=c.id, he=he, ru=ru, why=made_up, he_whisper=getattr(c, "second", None), loud_db=round(loud, 1))
             elif lt.has_words(he):
                 ru, lines = self._languages(c, he, ru)
                 ev = {"t": "final", "id": c.id, "he": he, "ru": ru, "t_voice_end": self.wall_at(c.last_end()), "t_ru": self.wall(),
