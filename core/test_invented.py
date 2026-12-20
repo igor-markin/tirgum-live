@@ -21,6 +21,49 @@ class Invented(unittest.TestCase):
         self.assertEqual(invented.reason("אז זה הכל להיום חברים תודה רבה", "זה הכל להיום", 9.0), "")
         self.assertEqual(invented.reason("האם זה הכל נכון?", "האם זה הכי נכון?", 3.0), "")
 
+    def test_whisper_instead(self):                # made-up examples of what meetings give
+        class Lex:
+            def hebrew(self, text): return 0.25 if "נפקה" in text else 1.0
+        get = lambda he, w, loud=6.0: invented.instead(he, w, w, loud, Lex())
+        for he, w in (("רגע אחד, תודה.", "רגע אחד בבקשה."), ("תודה רבה.", "זה לא טוב?")): self.assertEqual(get(he, w), w)
+        for w in ("", "כן.", "אה!", "א" + "ה" * 40, "איזה... איזה...", "אוקיי " * 30, "זה " + "ז" * 40,
+                  "הבלומזית היא נפקה בלומזית."):
+            self.assertEqual(get("תודה רבה.", w), "")
+        self.assertEqual(get("תודה רבה", "תודה רבה"), "")                              # "quiet", not "unheard"
+        self.assertEqual(get("האם זה הכל נכון?", "זה לא טוב?"), "")                    # not thanks: kept as it is
+
+
+class HeardAgain(unittest.TestCase):
+    """A card through Phrases._hear_again with a Whisper that hears «זה לא טוב?» where the zipformer wrote «תודה רבה.»."""
+
+    def card(self, mode, whisper="זה לא טוב?", lang="he"):
+        class Rec:
+            def create_stream(self): return None
+        class Whisper:
+            min_speech, max_cer = 0.5, 0.5
+            def hear(self, audio, draft, call=False): return {"text": whisper}
+        class Card:
+            id, start, reason, final_state = 1, 1.0, "silence", "same"
+            def hebrew_text(self): return "תודה רבה."
+            def russian_text(self): return "Большое спасибо."
+            def last_end(self): return 2.0
+        notes = []
+        p = phrases.Phrases(Rec(), None, None, lambda e: None, lambda **d: notes.append(d), mode=mode, final=Whisper())
+        p.buf = np.zeros(5 * 16000, np.float32); p.voiced_seconds = lambda a, b: 1.0; p.loudness = lambda a, b: 5.0
+        p._translate_heard = lambda c, text: "Это нехорошо?"
+        c = Card(); c.lang = lang; p._hear_again(c)
+        return c, notes[-1]
+
+    def test_shown_in_a_meeting(self):
+        for lang in ("he", "other"):
+            c, log = self.card("meeting", lang=lang)
+            self.assertEqual((c.heard, c.refined, c.lang, log["used"], log["instead"]), ("זה לא טוב?", "Это нехорошо?", "he", True, True))
+            self.assertEqual(invented.reason(c.heard, c.second, 5.0), "")               # so it goes out as a phrase
+
+    def test_not_shown(self):
+        self.assertIsNone(self.card("call")[0].heard)
+        self.assertIsNone(self.card("meeting", "אה!")[0].heard)
+
 
 class Margin(unittest.TestCase):
     def voiced(self, pz):

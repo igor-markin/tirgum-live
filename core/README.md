@@ -132,7 +132,7 @@ mlx-venv/bin/hf download mlx-community/ivrit-ai-whisper-large-v3-turbo-mlx \
 | `TIRGUM_FINAL_MAX_CER` | `0.5` | how far Whisper's text may be from the zipformer's |
 | `TIRGUM_FINAL_PROMPT` | a phone-call prompt (`DEFAULT_PROMPT` in `final_asr.py`) | Whisper's decoder prompt on calls (not in meetings); empty turns it off |
 | `TIRGUM_OWNER_NAMES` | none | The owner's names as Hebrew writes them, comma-separated: they open Whisper's call prompt, so a caller's «hi, NAME» keeps the name. Set it in `server.env`, quoted |
-| `TIRGUM_MEETING_OVER_DB` | `3` | dB over the noise floor that count as speech in a meeting (a call: 8). Phrases the recognizers make up in the hum, mostly «תודה רבה», are dropped in a meeting (`invented.py`; logged as `invented`) |
+| `TIRGUM_MEETING_OVER_DB` | `3` | dB over the noise floor that count as speech in a meeting (a call: 8). Phrases the recognizers make up in the hum, mostly «תודה רבה», are dropped in a meeting (`invented.py`; logged as `invented`); where Whisper heard a phrase there instead, that phrase is shown (`instead` in the `final_asr` log) |
 | `TIRGUM_FINAL_MIN_FREE_MB` | `3000` | below this much free memory at start Whisper is not loaded |
 
 For the server started at login (launchd), put the variables into `core/server.env` (not committed), one per line,
