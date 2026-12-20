@@ -15,14 +15,16 @@ DIGITS = {w: str(d) for d, ws in enumerate(['אפס', 'אחת אחד', 'שתיי
 NUMBERS = set(DIGITS) | {'כוכבית', 'סולמית'}
 PRESS = {'קישו', 'כישו', 'קיישו', 'כיישו', 'הקיישו', 'הקייסו', 'הכישו', 'הכיישו', 'הקישוב'}   # «אנא הקישוב כוכב»: *3555, 16.12
 # «הקיש», «הקישום»: Maccabi *3555, Pixel 28.11 («אנה הקיש ארבעה» → «Анна нажала четыре»)
-NEAR = {'הקישור', 'הקיישור', 'הקישוש', 'קישוש', 'הקשוש', 'קישור', 'כישור', 'הקיש', 'הקישום', 'קישום'}
+NEAR = {'הקישור', 'הקיישור', 'הקישוש', 'קישוש', 'הקשוש', 'קישור', 'כישור', 'הקיש', 'הקישום', 'קישום',
+        'קישוק', 'הקישוק', 'הקיששור'}                                   # «אנא קישוק כוכבית אחת»: *3555, 20.12 and before
 GLUED = {'הקישוחת': 'אחת', 'קישוחת': 'אחת', 'הקישותיים': 'שתיים'}      # «הקישו» and the number heard as one word
-PLEASE = {'אנה', 'אנאה', 'ענה', 'הענה', 'אמא', 'אימא', 'אנהג', 'ההנאה', 'מאנה'}   # «מאנה הקיש ארבעה»: *3555, 16.12
+PLEASE = {'אנה', 'אנאה', 'ענה', 'הענה', 'אמא', 'אימא', 'אנהג', 'ההנאה', 'מאנה',   # «מאנה הקיש ארבעה»: *3555, 16.12
+          'נאנה'}                                                       # «נאנה הקיש ארבעה»: *3555, 20.12
 SPLIT = {
     'שו': {'כי', 'קי', 'הקי'},
     'ישו': {'הענק', 'ענק', 'אנהג', 'ההנהג', 'הנהג'},
     'ישוע': {'הענק', 'ענק', 'אנהג'},
-    'שהוא': {'ה-K', 'ענקי', 'הענקי', 'אנארקי', 'הענק', 'ענק'},
+    'שהוא': {'ה-K', 'ענקי', 'הענקי', 'אנארקי', 'הנארקי', 'הנרקי', 'הענק', 'ענק'},
 }
 SPLIT_GLUED = {'ישועת': 'אחת', 'ישוחת': 'אחת'}
 # «הקישו» and the other ways menus say it: «לחצו», «בחרו», and the singular. Not «הקש»: it also dictates a phone number.
@@ -45,8 +47,8 @@ HEARD = [(re.compile(a), b) for a, b in [
     (_START + 'ה-Q שהוא 0' + _END, 'הקישו 0'),
     (_START + 'הכי שואפס' + _END, 'הקישו 0'),
     # Maccabi *3555, 16.12 (12:56, 13:07): only after «אנא» and before a button, so «כשהוא» stays elsewhere
-    (_START + 'אנא כי שהוא' + _BUTTON, 'אנא הקישו'),
-    (_START + 'אנא כשהוא' + _BUTTON, 'אנא הקישו'),
+    (_START + 'אנא,? כי שהוא' + _BUTTON, 'אנא הקישו'),
+    (_START + '(?:אנא,?|פנה) כשהוא' + _BUTTON, 'אנא הקישו'),
     (_START + 'אנא להגישו' + _BUTTON, 'אנא הקישו'),
     # Whisper's forms of «אנא הקישו» (*3555, 16.12, replays of 12:56 and 13:07)
     (_START + 'אנא ה?גישו' + _BUTTON, 'אנא הקישו'),
@@ -55,6 +57,10 @@ HEARD = [(re.compile(a), b) for a, b in [
     (_START + 'ענק אישור' + _BUTTON, 'אנא הקישו'),
     (_START + 'אנא (?:תשעו|הרגישו|כשו)' + _BUTTON, 'אנא הקישו'),
     (_START + 'נע להקיש' + _END, 'נא להקיש'),
+    # *3555, 20.12 12:16: «אנא הקיש שהוא 3, למוקדי ייעוץ…» went on into the next item, and its «נא להקיש 4» came out alone
+    (_START + 'ה?קיש ש?הוא' + _BUTTON, 'הקישו'),
+    (_START + 'לה [קכ]יש' + _BUTTON, 'להקיש'),
+    (_START + 'ה?קישוטי שעה' + _END, 'הקישו 9'),
 ]]
 
 
@@ -159,6 +165,14 @@ def has_press(words):
 def presses(text):
     """How many times this Hebrew says «press» (after `fix`)."""
     return sum(1 for w in fix(text).split(' ') if _core(w) in VERBS or _core(w).startswith('הקישו-'))
+
+
+def for_translator(text):
+    """A phrase whose «press» was misheard, put right for the final translation («נאנה הקיש ארבעה» came out as «Нана нажал
+    четыре», 20.12); any other phrase as it is."""
+    said = [_core(w) for w in text.split(' ')]
+    if not presses(text) or any(w in VERBS or w.startswith('הקישו-') for w in said): return text
+    return fix(text)
 
 
 def number(word):
