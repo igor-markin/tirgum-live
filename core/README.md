@@ -54,7 +54,7 @@ Check: `./venv/bin/python test_client.py some-hebrew.wav` (with `server.py --dev
 ## Phrases and translation
 
 The phone's logic (Hebrew Live for Android 0.35) runs here: a phrase is cut at a sentence end, a pause
-(`TIRGUM_PAUSE`, 0.8 s) or, in long speech without pauses, at a clause boundary after 5 s (8 s at most); each open phrase
+(`TIRGUM_CALL_PAUSE`, 1 s, on a call; `TIRGUM_PAUSE`, 0.8 s, in a meeting) or, in long speech without pauses, at a clause boundary after 5 s (8 s at most); each open phrase
 gets a draft translation in `partial.ru` and in `card` events, and its final pass when it closes. Old clients see the
 same `partial`/`final` events as before.
 
@@ -130,6 +130,7 @@ mlx-venv/bin/hf download mlx-community/ivrit-ai-whisper-large-v3-turbo-mlx \
 | `TIRGUM_FINAL_MIN_SPEECH` | `0.5` | seconds of speech a phrase needs to be heard again |
 | `TIRGUM_FINAL_MAX_CER` | `0.5` | how far Whisper's text may be from the zipformer's |
 | `TIRGUM_FINAL_PROMPT` | a phone-call prompt (`DEFAULT_PROMPT` in `final_asr.py`) | Whisper's decoder prompt on calls (not in meetings); empty turns it off |
+| `TIRGUM_OWNER_NAMES` | none | The owner's names as Hebrew writes them, comma-separated: they open Whisper's call prompt, so a caller's «hi, NAME» keeps the name. Set it in `server.env`, quoted |
 | `TIRGUM_MEETING_OVER_DB` | `3` | dB over the noise floor that count as speech in a meeting (a call: 8). Phrases the recognizers make up in the hum, mostly «תודה רבה», are dropped in a meeting (`invented.py`; logged as `invented`) |
 | `TIRGUM_FINAL_MIN_FREE_MB` | `3000` | below this much free memory at start Whisper is not loaded |
 
