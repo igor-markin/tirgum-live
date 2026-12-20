@@ -361,7 +361,7 @@ class Phrases:
             self.emit(ev)
         if c.settled and not c.sent_final and not hasattr(c, "mt_sent") and c.lang == "he" and lt.has_words(he):
             c.mt_sent = True
-            fut = self.translator.final_submit(he) if self.translator is not None else None
+            fut = self.translator.final_submit(menu_words.for_translator(he) if menu_words.ENABLED else he) if self.translator is not None else None
             if fut is not None: self.pending_mt[c.id] = (c, he, fut, self.wall())
         if c.settled and not c.sent_final and c.id not in self.pending_mt:
             c.sent_final = True; self.last_cards.pop(c.id, None)
