@@ -41,13 +41,13 @@ class Translator:
         self.last_ms = 0.0; self.terms_lost = False
         self._bg = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="final-mt") if final else None
 
-    def final_submit(self, text):
+    def final_submit(self, text, before=()):
         """The final translation (final_mt, Hy-MT3) of a settled Hebrew phrase, off the session's thread: a Future of
         {"ru": the text (translator_text.russian applied) or None, "why": why not taken, "ms", "wait_ms"}; None when off."""
         if self.final is None or self.final.dead: return None
-        return self._bg.submit(self._final, text)
+        return self._bg.submit(self._final, text, before)
 
-    def _final(self, text):
+    def _final(self, text, before=()):
         """The final translation of `text`, with the dictionary's terms said in it as reference translations
         (Terms.pairs: «מכבי translates to Маккаби»). A dictionary name still not in its text (a capitalized word of a term's
         Russian, shared index places included) is respelt when only its spelling is off («Макбей» → «Маккаби»); when it
@@ -55,7 +55,7 @@ class Translator:
         import final_mt
         source = tt.hebrew(text)                 # numbers and menus said in words as digits, as for Bergamot
         pairs = self.terms.pairs(source) if self.terms else []
-        try: r = self.final.translate(source, pairs)
+        try: r = self.final.translate(source, pairs, before) if before else self.final.translate(source, pairs)
         except Exception as e: return {"ru": None, "why": "error", "err": str(e)[:200]}
         raw = ru = r["ru"]
         out = {"raw": raw, "ms": r.get("wall_ms"), "wait_ms": r.get("wait_ms")}
