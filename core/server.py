@@ -54,8 +54,8 @@ nothing gets the guess, as before.
 Translation: Firefox's translator (Bergamot, Mozilla's tiny he→en then en→ru, mt_bergamot.py), with the phone's
 number, menu, gender and dictionary rules (translator_text.py, terms.py, gender.py); TIRGUM_MT=nllb takes NLLB
 (CTranslate2) instead. Models are loaded once and shared by every session (one Hebrew recognizer, one translator); each
-session has its own recognizer stream and phrases. A phrase that looks Russian or English (foreign.py: Parakeet and
-word lists from setup-translator.sh; TIRGUM_FOREIGN=0 turns it off) is heard again and shown as said. With
+session has its own recognizer stream and phrases. A phrase that is not Hebrew (not_hebrew.py, with the word
+list from setup-translator.sh) is not translated: its `ru` is «не иврит», its `state` "not_hebrew". With
 TIRGUM_FINAL_ASR=whisper every closed phrase is heard again by Whisper turbo (final_asr.py, its own process on the GPU, one
 queue for all sessions) before its last `card` and its `final`; its text and translation replace the zipformer's when the
 checks pass, and such events carry "asr": "whisper" (new, optional). Every session is recorded (16 kHz WAV + JSONL: the phrases, their
@@ -76,7 +76,7 @@ from websockets.asyncio.server import serve
 
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import xl_worker  # noqa: E402  (shares the recognizer settings, MT and the pause detector with the panel)
-import admin, clause_mt, final_asr, foreign, lab, phrases, terms  # noqa: E402
+import admin, clause_mt, final_asr, lab, not_hebrew, phrases, terms  # noqa: E402
 
 PORT = int(os.environ.get("TIRGUM_PORT", "8770"))
 MAX_SESSIONS = int(os.environ.get("TIRGUM_MAX_SESSIONS", "4"))
@@ -113,7 +113,7 @@ def free_mb():
 class Models:
     """Loaded once, in the background, so the server answers (with "loading") right after start."""
     def __init__(self):
-        self.ready = threading.Event(); self.err = ""; self.rec = None; self.translator = None; self.mt_name = ""; self.foreign = None
+        self.ready = threading.Event(); self.err = ""; self.rec = None; self.translator = None; self.mt_name = ""; self.lexicon = None
         self.final = None; self.final_info = "off"; self.final_mt = None; self.final_mt_info = "off"
         self.asr_lock = threading.Lock(); self.mt_lock = threading.Lock()
         threading.Thread(target=self.load, daemon=True).start()
@@ -135,12 +135,10 @@ class Models:
                     with self.mt_lock: return [nllb(x, src, dst) for x in texts]
             self.load_final_mt()
             self.translator = clause_mt.Translator(engine, dictionary, self.mt_name, final=self.final_mt)
-            lex = foreign.Lexicon.load() if os.environ.get("TIRGUM_FOREIGN", "1") != "0" else None
-            if lex and os.path.isdir(os.path.join(xl_worker.M, "parakeet")):
-                self.foreign = foreign.Check(xl_worker.ru_recognizer(), lex, threading.Lock())
+            self.lexicon = not_hebrew.Lexicon.load()
             self.load_final()
             print(f"models ready in {time.time() - t:.1f}s, MT {self.mt_name}, dictionary {dictionary.info()}, "
-                  f"foreign check {'on' if self.foreign else 'off'}, final asr {self.final_info}, final mt {self.final_mt_info}", flush=True)
+                  f"not Hebrew {'marked' if self.lexicon else 'off (no word list)'}, final asr {self.final_info}, final mt {self.final_mt_info}", flush=True)
             self.ready.set()
         except Exception as e:
             self.err = str(e); print(f"models failed: {e}", flush=True)
@@ -250,8 +248,10 @@ def warm_voice():
 
 
 def voice_text(ru):
-    """What is read of a translation: without «[другой язык]» and «…»; "" when nothing is left to say."""
-    t = re.sub(r"\s+", " ", ru.replace(foreign.OTHER, " ").replace("…", " ")).strip()
+    """What is read of a translation: without «…»; "" for a phrase that is not Hebrew or when nothing
+    is left to say."""
+    if ru == not_hebrew.TEXT: return ""
+    t = re.sub(r"\s+", " ", ru.replace("…", " ")).strip()
     return t if re.search(r"\w", t) else ""
 
 
@@ -272,7 +272,7 @@ class Session:
                   final_mt=MODELS.final_mt.name if MODELS.final_mt is not None and not MODELS.final_mt.dead else None,
                   final_asr="whisper" if MODELS.final is not None and not MODELS.final.dead else None)
         self.ph = phrases.Phrases(MODELS.rec, MODELS.asr_lock, MODELS.translator, self.out.append, self.note, mode=mode,
-                                 foreign=MODELS.foreign, final=MODELS.final)
+                                 lexicon=MODELS.lexicon, final=MODELS.final)
         if other is not None: self.ph.set_other(other, "start")
         self.lab = lab.Lab(self.note, os.path.join(REC_DIR, "lab"))
 

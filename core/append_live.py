@@ -14,7 +14,7 @@ call stops before a number or a day the Hebrew has not said. A closed card is tr
 final pass) unless its last call already translated the whole sentence to its end; the final replaces the draft unless
 it has a number or a day the Hebrew does not, is cut short or still has Hebrew letters.
 
-Differences from the phone: the English/Russian language check (Foreign*) is not here; translation calls run in the
+Differences from the phone: translation calls run in the
 caller's thread (Bergamot takes 5–40 ms a call, so there is no translator thread and no pre-emption); the recognizer's
 endpoint is the server's pause (see server.py).
 
@@ -23,7 +23,7 @@ the session is at; a word's `shown` is when it was shown, `end` where it ends in
 """
 import collections, time
 
-import live_text as lt, menu_words, number_guard, weekday_guard
+import live_text as lt, menu_words, not_hebrew, number_guard, weekday_guard
 
 PAUSE_JOIN = .5      # a word within this many seconds of the card's last word goes on in the same card
 HOLD_LAG = 2.5       # how long after that a held card waits for such a word
@@ -38,7 +38,6 @@ QUIET = 1.0          # seconds without a newer word after which the last word ma
 REACH = 3            # words after a call's Hebrew whose number its translation may already have
 GLUE = 1.0           # seconds after a word in which a token without a space still belongs to it
 FINAL_TRIES = 6
-HOLD_MAX = 4.0
 RECENT = 40
 FIRST_WORD = .8      # a card starts where its first word ends: the word itself began about this long before
 AWAIT = 3.0          # how long a menu item ended by a full stop waits for its «אנא הקישו N» (seconds after its last word)
@@ -57,10 +56,11 @@ FINAL_DIFFERS = False      # the final pass uses the draft's model (no bigger on
 
 
 class Word:
-    __slots__ = ("text", "end", "shown")
+    __slots__ = ("text", "end", "shown", "log_prob", "tokens")
 
     def __init__(self, text, end):
         self.text, self.end, self.shown = text, end, 0.0
+        self.log_prob, self.tokens = 0.0, 0        # log-probabilities of its tokens, summed, and how many (not_hebrew.py)
 
 
 class Card:
@@ -71,9 +71,9 @@ class Card:
         self.refined = None; self.final_state = None; self.whole_close = False; self.final_tries = 0
         self.tried = None; self.end_mark = None
         self.closing = False; self.closed = False; self.reason = None
-        self.button = False; self.held = False; self.closing_at = None
+        self.button = False; self.held = False
         self.awaits = None   # "button": a menu item's «אנא הקישו N» may still come; "digit": the digit after «כוכבית»
-        self.lang = "he"
+        self.lang = "he"         # "other": not Hebrew (not_hebrew.py), no translation
         self.sent_final = False
 
     def hebrew(self, start=0, end=None):
@@ -92,6 +92,11 @@ class Card:
     def russian_text(self): return self.refined if self.refined is not None else ' '.join(self.out)
     def draft_text(self): return ' '.join(self.out)
     def last_end(self): return self.words[-1].end if self.words else self.start
+
+    def log_prob(self):
+        """The mean log-probability of its tokens (0 when the recognizer gave none)."""
+        n = sum(w.tokens for w in self.words)
+        return sum(w.log_prob for w in self.words) / n if n else 0.0
 
     @property
     def settled(self): return self.closed and self.final_state is not None
@@ -114,11 +119,10 @@ class AppendLive:
         self.seen = 0; self.current = None; self.idle = 0; self.stream_start = 0.0; self.partial = None
         self.lags = collections.deque(maxlen=50)
         self.running = False
-        self.waiting = lambda c, upto: False     # the language check of the phone: not on the server
-        self.not_menu = lambda text: False       # foreign.Check.not_menu: a phrase too far from Hebrew to be a menu item
+        self.lexicon = None                      # not_hebrew.Lexicon; None: every phrase is Hebrew
 
     # ---- the recognizer stream ----
-    def collect(self, tokens, timestamps, stream_start, decoded, final=False, reason=None, pause=False):
+    def collect(self, tokens, timestamps, stream_start, decoded, final=False, reason=None, pause=False, log_probs=()):
         self.stream_start = stream_start
         fresh = len(tokens) > self.seen
         done = []
@@ -138,6 +142,7 @@ class AppendLive:
             if self.current is None: self.current = Word('', 0.0)
             self.current.text += piece
             self.current.end = stream_start + stamp + .04
+            if k < len(log_probs): self.current.log_prob += log_probs[k]; self.current.tokens += 1
         self.seen = len(tokens)
         # a word is finished when the next word starts, at a pause, or after two decoded chunks that brought nothing
         self.idle = 0 if fresh else self.idle + (1 if decoded else 0)
@@ -231,9 +236,14 @@ class AppendLive:
         if not menu_words.ENABLED or c.lang != "he" or c.button: return False
         said = [w.text for w in c.words]
         # a number last is most likely its button heard as other words («ענק איש הוא 2.»): nothing to wait for
-        if menu_words.has_press(said) or menu_words.number(said[-1]) or self.not_menu(c.hebrew_text()): return False
+        if menu_words.has_press(said) or menu_words.number(said[-1]) or self.not_hebrew(c): return False
         before = [x for x in self.recent if x is not c][-MENU_RECENT:]
         return any(x.button for x in before)
+
+    def not_hebrew(self, c):
+        """Whether the card so far is not Hebrew; a menu's button always is."""
+        if self.lexicon is None or c.lang != "he": return c.lang != "he"
+        return not c.button and not menu_words.has_press([w.text for w in c.words]) and self.lexicon.judge(c.hebrew_text(), c.log_prob())
 
     def _await(self, c, kind):
         """The card stays open for the next word: it goes on only when that word belongs to this button."""
@@ -269,26 +279,27 @@ class AppendLive:
     def _due(self, c):
         ws = c.words; unc = ws[c.covered:]
         if not unc or not DRAFTS: return None
-        if c.held:
-            return None if self.now() - unc[0].shown < HOLD_MAX and self.waiting(c, len(ws)) else (len(ws), "pause")
+        if self.not_hebrew(c): return None      # so far: it is judged again as a whole when it closes
+        if c.held: return len(ws), "pause"
         clause = next((i for i in range(len(unc) - 2, -1, -1) if lt.CLAUSE.search(unc[i].text)), None)
-        t = self.now(); wait = t - unc[0].shown < HOLD_MAX
-        if clause is not None:
-            return None if wait and self.waiting(c, c.covered + clause + 1) else (c.covered + clause + 1, "clause")
+        t = self.now()
+        if clause is not None: return c.covered + clause + 1, "clause"
         if t + self._estimate(len(unc)) + SAFETY >= unc[0].end + DEADLINE:
             alone = len(unc) == 1 and t - unc[0].shown >= QUIET
             upto = len(ws) - (0 if alone else 1)
-            return None if wait and self.waiting(c, upto) else (upto, "deadline")
+            return upto, "deadline"
         return None
 
     def _next_draft(self):
-        t = self.now()
         for c in list(self.cards):
             if c.closed: continue
             if c.closing:
-                if c.closing_at is None: c.closing_at = t
-                if self.waiting(c, len(c.words)) and t - c.closing_at < HOLD_MAX: return None
-                return (c, -1, "close")
+                if not self.not_hebrew(c): return (c, -1, "close")
+                c.lang = "other"; c.refined = not_hebrew.TEXT
+                self.trace("not_hebrew", {"card": c.id, "he": c.hebrew_text(), "score": round(self.lexicon.hebrew(c.hebrew_text()), 2),
+                                          "log_prob": round(c.log_prob(), 3)})
+                self._close(c)                  # nothing to translate
+                continue
             d = self._due(c)
             if d is None: return None
             upto, why = d
@@ -328,7 +339,7 @@ class AppendLive:
         if c in self.cards: self.cards.remove(c)
         if c is self.card: pass
         he = c.hebrew_text()
-        if c.lang != "he": c.final_state = "foreign"
+        if c.lang != "he": c.final_state = "not_hebrew"
         elif c.whole_close and lt.speech(he):
             c.final_state = "same"
             self.trace("final_pass", {"card": c.id, "state": "same", "why": "whole_close", "seconds": 0.0})

@@ -12,7 +12,7 @@ Hebrew → Russian on my own devices: phone and Mac, no cloud. Everything is com
 | `append_live.py`, `clause_mt.py`, `live_text.py` | Phrase cutting and translation by clauses, ported from Hebrew Live for Android 0.35 (`AppendLive`, `ClauseMt`, `LiveText`) |
 | `translator_text.py`, `menu_words.py`, `number_guard.py`, `weekday_guard.py`, `gender.py`, `terms.py` | The phone's rules around the translator: numbers, menus, weekdays, gender, shared terms and the dictionary |
 | `mt_bergamot.py`, `bergamot/` | Firefox's translator (Bergamot) through a small C shim; `setup-translator.sh` builds it and fetches the models |
-| `foreign.py` | Hears a phrase again with Parakeet when it looks Russian or English |
+| `not_hebrew.py` | Tells a phrase that is not Hebrew: the share of real words and the recognizer's confidence |
 | `replay.py` | Replays recordings offline through the new and the old logic and prints the lags |
 | `test_client.py` | Sends a WAV to the server as a phone would |
 | `admin.py`, `admin.html` | The admin page (`/admin`): status, pause/restart/stop, settings, recorded calls |
@@ -75,18 +75,19 @@ Private data, never committed, loaded from local paths:
 
 - `TIRGUM_VOCABULARY` (default `vocabulary.json`): the shared dictionary, the same JSON as Hebrew Live's;
 - `TIRGUM_CORE` (default `tirgum-core/`): `terms.tsv` of the shared terms;
-- `TIRGUM_LEX` (default `lex/`): word lists for the Russian/English check (`setup-translator.sh` fetches them).
+- `TIRGUM_LEX` (default `lex/`): the Hebrew word list for «не иврит» (`setup-translator.sh` fetches it).
 
-Without them the server still runs, with fewer rules. `TIRGUM_FOREIGN=0` turns the Russian/English check (Parakeet,
-about 700 MB) off.
+Without them the server still runs, with fewer rules.
 
 Replay: `./venv/bin/python replay.py recordings/<name>.wav` prints the phrases and their lags (`--old` for the old logic).
 Tests (synthetic text only): `./venv/bin/python -m unittest test_ivr_menu`.
 
 Phone menus: a button («אנא הקישו 6», «הקישו כוכבית 1») ends the card of the item it belongs to. An item that ends with a
 full stop before its button (a card after a button card, with no «press» of its own) waits up to 3 s for the next word:
-«please» or «press» goes on in it, anything else starts a new card. A phrase whose Hebrew is too far from Hebrew
-(`foreign.NOT_HEBREW`) shows only what was heard in Russian or English, or «[другой язык]».
+«please» or «press» goes on in it, anything else starts a new card.
+
+A phrase that is not Hebrew shows «не иврит», is not translated and is not read aloud (`not_hebrew.py`): too few real
+Hebrew words for how unsure the recognizer was. Whisper still hears it, and a «press N» in its text makes it Hebrew again.
 
 ## Whisper's final pass (optional)
 

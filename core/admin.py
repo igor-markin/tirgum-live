@@ -62,10 +62,6 @@ SETTINGS = [
     dict(key="TIRGUM_MT_THREADS", kind="int", default="1", min=1, max=8, group="Перевод",
          title="Bergamot: потоков",
          help="Сколько ядер процессора даёт себе переводчик Bergamot."),
-    dict(key="TIRGUM_FOREIGN", kind="choice", default="1", group="Распознавание",
-         title="Проверка русского и английского",
-         choices=[["1", "включена"], ["0", "выключена"]],
-         help="Фразу, похожую на русскую или английскую, заново слушает Parakeet (около 700 МБ памяти)."),
     dict(key="TIRGUM_PAUSE", kind="float", default="0.8", min=0.2, max=3.0, group="Распознавание",
          title="Пауза, которая закрывает фразу, с",
          help="Короче — фразы короче и перевод раньше; длиннее — меньше обрывов посреди мысли."),
@@ -360,7 +356,7 @@ class Admin:
                 "load_min_free_mb": {"whisper": getattr(self.srv, "FINAL_MIN_FREE_MB", None),
                                      "final_mt": getattr(self.srv, "FINAL_MT_MIN_FREE_MB", None)},
                 "models": {"ready": m.ready.is_set(), "asr": "зипформер ivrit-ai (sherpa-onnx)" if m.rec is not None else None,
-                           "mt": m.mt_name or None, "foreign": m.foreign is not None, "final": final, "final_mt": final_mt,
+                           "mt": m.mt_name or None, "not_hebrew": m.lexicon is not None, "final": final, "final_mt": final_mt,
                            "dictionary": dic},
                 "log": tail(self.log_path, 50), "log_path": self.log_path}
 
