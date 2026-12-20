@@ -42,6 +42,14 @@ TIMEOUT_S = 15.0                    # one phrase; past this the worker is taken 
 DEFAULT_PROMPT = "שיחת טלפון עם מוקד שירות. אנא הקישו את המספר."
 
 
+def call_prompt(prompt, names):
+    """The call prompt with the owner's names greeted first, so that Whisper writes them as they are: without it a name it
+    does not expect became another word in 3 of 3 phrases of a call (20.12), with it none did. At the end of the prompt the
+    same words came out of 7 of 194 phrases that had no name; at the start, of none. `names`: "A, B" (TIRGUM_OWNER_NAMES)."""
+    names = [n for n in (x.strip() for x in names.split(",")) if n]
+    return f"שלום {', '.join(names)}. {prompt}".strip() if names else prompt
+
+
 # ------------------------------------------------------------------ the checks (plain Python, the server's side)
 _MARKS = re.compile(r"[^\w\s]|_")
 
@@ -83,10 +91,14 @@ def trim(words, own_start, own_end, prev_tail="", next_head="", draft=""):
     not have heard yet when this one closes, and the zipformer's last word comes 0.05-0.5 s late, so time alone lets the
     next word in. From the start, the same against `own_start` (the previous card's last word) and its last words
     (`prev_tail`); words before the draft's first one stay (the zipformer may have lost them). Returns (text, dropped)."""
+    import menu_words                              # the server's side only: the worker's Python (-I) does not see core/
     ws = [list(w) for w in words]
     is_word = lambda w: bool(norm(w[0]))
     dropped = []
-    dw = norm(draft).split(); nh = norm(next_head).split(); pt = norm(prev_tail).split()
+    # a digit said and written is one word («שמונה» in the draft, «8» from Whisper): the draft's last word is found, and
+    # the next item's first word after it («… הקישו 8 חדש», *3555) goes
+    key = lambda text: ' '.join(menu_words.DIGITS.get(x, x) for x in norm(text).split())
+    dw = key(draft).split(); nh = key(next_head).split(); pt = key(prev_tail).split()
 
     def last_word():
         for i in range(len(ws) - 1, -1, -1):
@@ -95,13 +107,13 @@ def trim(words, own_start, own_end, prev_tail="", next_head="", draft=""):
     ends_draft = None                              # Whisper's word that ends the draft, among its last three words
     if dw:
         idx = [k for k, x in enumerate(ws) if is_word(x)][-3:]
-        ends_draft = next((k for k in reversed(idx) if norm(ws[k][0]) == dw[-1]), None)
+        ends_draft = next((k for k in reversed(idx) if key(ws[k][0]) == dw[-1]), None)
     while True:                                   # the end
         i = last_word()
         if i is None: break
-        w = norm(ws[i][0])
+        w = key(ws[i][0])
         late = ws[i][1] > own_end + TOLERANCE
-        tail = [norm(x[0]) for x in ws[:i + 1] if is_word(x)]
+        tail = [key(x[0]) for x in ws[:i + 1] if is_word(x)]
         echo = bool(nh) and w in nh[:2] and (not dw or dw[-1] != w) and len(tail) > 1
         after = ends_draft is not None and i > ends_draft
         if not (late or echo or after): break
@@ -110,7 +122,7 @@ def trim(words, own_start, own_end, prev_tail="", next_head="", draft=""):
     while True:                                   # the start
         i = next((k for k, x in enumerate(ws) if is_word(x)), None)
         if i is None: break
-        w = norm(ws[i][0])
+        w = key(ws[i][0])
         early = ws[i][2] < own_start + TOLERANCE
         echo = bool(pt) and w in pt[-2:] and (not dw or dw[0] != w) and sum(is_word(x) for x in ws) > 1
         if not (early or echo): break
@@ -129,7 +141,7 @@ class FinalAsr:
         self.model = model or os.environ.get("TIRGUM_FINAL_MODEL") or DEFAULT_MODEL
         self.min_speech = float(os.environ.get("TIRGUM_FINAL_MIN_SPEECH", "0.5")) if min_speech is None else min_speech
         self.max_cer = float(os.environ.get("TIRGUM_FINAL_MAX_CER", "0.5")) if max_cer is None else max_cer
-        self.prompt = os.environ.get("TIRGUM_FINAL_PROMPT", DEFAULT_PROMPT).strip()
+        self.prompt = call_prompt(os.environ.get("TIRGUM_FINAL_PROMPT", DEFAULT_PROMPT).strip(), os.environ.get("TIRGUM_OWNER_NAMES", ""))
         self.log = log; self.lock = threading.Lock(); self.n = 0; self.dead = ""
         if not os.path.isfile(self.python): raise RuntimeError(f"no MLX Python at {self.python} (TIRGUM_FINAL_PY)")
         err = open(os.path.join(HERE, "final_asr.log"), "a")
