@@ -12,7 +12,7 @@ NAME = "20260101-120000-testphone-1"
 
 
 def fake_server(rec_dir):
-    models = types.SimpleNamespace(ready=threading.Event(), err="", rec=object(), mt_name="bergamot", foreign=None, final=None,
+    models = types.SimpleNamespace(ready=threading.Event(), err="", rec=object(), mt_name="bergamot", lexicon=None, final=None,
                                    final_info="off", translator=None)
     models.ready.set()
     return types.SimpleNamespace(MODELS=models, SESSIONS={}, REC_DIR=rec_dir, free_mb=lambda: 4321, MAX_SESSIONS=4,

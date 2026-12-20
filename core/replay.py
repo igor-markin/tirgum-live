@@ -34,14 +34,8 @@ class SimClock:
     def __call__(self): return self.base + (time.perf_counter() - self.t0 if self.t0 else 0.0)
 
 
-FOREIGN = None
+LEXICON = None
 FINAL = None
-
-
-def make_foreign():
-    import foreign, xl_worker
-    lex = foreign.Lexicon.load()
-    return foreign.Check(xl_worker.ru_recognizer(), lex, threading.Lock()) if lex else None
 
 
 def make_translator(kind):
@@ -64,7 +58,7 @@ def replay_new(path, rec, translator, out):
 
     def emit(ev):
         if ev["t"] == "final": finals.append(ev)
-    p = phrases.Phrases(rec, lock, translator, emit, lambda **d: out.append(d), mode="call", wall=clock, foreign=FOREIGN, final=FINAL)
+    p = phrases.Phrases(rec, lock, translator, emit, lambda **d: out.append(d), mode="call", wall=clock, lexicon=LEXICON, final=FINAL)
     x = load16k(path)
     for i in range(0, len(x), 1600):
         clock.start((i + len(x[i:i + 1600])) / 16000)
@@ -116,10 +110,11 @@ def replay_old(path, rec, mt):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("wav", nargs="+"); ap.add_argument("--mt", default="bergamot"); ap.add_argument("--json")
-    ap.add_argument("--old", action="store_true"); ap.add_argument("--no-foreign", action="store_true")
+    ap.add_argument("--old", action="store_true")
     a = ap.parse_args()
-    global FOREIGN
-    if not a.old and not a.no_foreign: FOREIGN = make_foreign()
+    global LEXICON
+    import not_hebrew
+    LEXICON = not_hebrew.Lexicon.load()
     global FINAL
     if not a.old and os.environ.get("TIRGUM_FINAL_ASR", "").strip().lower() == "whisper":
         import final_asr
