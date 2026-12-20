@@ -239,6 +239,9 @@ class Phrases:
         if c.lang != "he":          # not Hebrew (not_hebrew.py), unless Whisper hears a menu's button in it
             ok, why, d = menu_words.presses(heard) > 0, "not hebrew", None
         else: ok, why, d = final_asr.decide(he, heard, f.max_cer)
+        if not ok and self.mode == "meeting":       # a made-up «תודה רבה»: what Whisper heard there, if it is a phrase
+            loud = self.loudness(c.start - append_live.FIRST_WORD, c.last_end())
+            if invented.instead(he, c.second, heard, loud, self.live.lexicon): ok, why, log["instead"] = True, "", True
         log["cer"] = None if d is None else round(d, 3)
         if ok and final_asr.norm(heard) == final_asr.norm(he): ok, why = False, "same"
         if ok and menu_words.ENABLED and menu_words.presses(heard) < menu_words.presses(he):
