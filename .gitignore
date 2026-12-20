@@ -23,3 +23,5 @@ node_modules/
 *.log
 *.zip
 .hq/
+# the owner's meetings (core/meeting_terms.py)
+core/meeting-terms.txt

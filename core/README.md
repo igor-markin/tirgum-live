@@ -133,11 +133,28 @@ mlx-venv/bin/hf download mlx-community/ivrit-ai-whisper-large-v3-turbo-mlx \
 | `TIRGUM_FINAL_PROMPT` | a phone-call prompt (`DEFAULT_PROMPT` in `final_asr.py`) | Whisper's decoder prompt on calls (not in meetings); empty turns it off |
 | `TIRGUM_OWNER_NAMES` | none | The owner's names as Hebrew writes them, comma-separated: they open Whisper's call prompt, so a caller's «hi, NAME» keeps the name. Set it in `server.env`, quoted |
 | `TIRGUM_MEETING_OVER_DB` | `3` | dB over the noise floor that count as speech in a meeting (a call: 8). Phrases the recognizers make up in the hum, mostly «תודה רבה», are dropped in a meeting (`invented.py`; logged as `invented`) |
+| `TIRGUM_MEETING_TERMS` | `core/meeting-terms.txt` | the terms of a meeting, see below; no file, no terms |
+| `TIRGUM_MEETING_TERMS_SCORE` | `1.5` | the zipformer's bonus for a term; `0`: the terms go to the translator only |
 | `TIRGUM_FINAL_MIN_FREE_MB` | `3000` | below this much free memory at start Whisper is not loaded |
 
 For the server started at login (launchd), put the variables into `core/server.env` (not committed), one per line,
 for example `TIRGUM_FINAL_ASR=whisper`. `run-server.sh` reads that file. Then restart the server with
 `launchctl kickstart -k gui/$(id -u)/com.markin.tirgum-core`.
+
+### The terms of a meeting
+
+`core/meeting-terms.txt` (not committed; `meeting_terms.py`) lists names and words expected in a meeting, a term a line: Hebrew,
+then `=` and its Russian if the translator should be told it. It is read when a meeting's session starts; calls do not use it.
+
+    מגדלור = маяк
+    ראש עיר = мэр
+
+The zipformer takes the terms as hotwords only with its word pieces, `core/models/he-zipformer/bpe.vocab`, made once from the
+model's `bpe.model` by any Python with `sentencepiece`; without the file the terms go to the translator only:
+
+    python -c "import sentencepiece as sp; s = sp.SentencePieceProcessor(model_file='bpe.model'); [print(s.id_to_piece(i), s.get_score(i), sep='\t') for i in range(s.get_piece_size())]" > bpe.vocab
+
+Whisper does not get them: as its prompt they cost whole phrases (WER 21.0 to 39.8 % on one talk).
 
 ### Hy-MT3: the final translation
 

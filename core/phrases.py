@@ -11,7 +11,7 @@ import numpy as np
 
 import regex as re
 import translator_text as tt
-import append_live, clause_mt, final_asr, invented, live_text as lt, menu_words, voice_pitch, weekday_guard, xl_worker
+import append_live, clause_mt, final_asr, invented, live_text as lt, meeting_terms, menu_words, voice_pitch, weekday_guard, xl_worker
 
 RATE = 16000
 PAUSE_S = float(os.environ.get("TIRGUM_PAUSE", "0.8"))        # the phone's LiveSettings.pause
@@ -54,7 +54,10 @@ class Phrases:
         self.card_texts = {}                                          # settled card id -> its Hebrew as shown
         self.buf = np.zeros(0, np.float32); self.buf_start = 0.0      # the last BUF_S seconds of audio, for the language check
         self.mode = mode
-        self.stream = rec.create_stream(); self.stream_start = 0.0
+        self.terms = meeting_terms.load() if mode == "meeting" else []  # the meeting's terms: hotwords and the translator's pairs
+        self.hotwords = meeting_terms.hotwords(self.terms) if getattr(rec, "takes_hotwords", False) else ""
+        if self.terms: note(t="meeting_terms", terms=len(self.terms), hotwords=bool(self.hotwords))
+        self.stream = self._stream(); self.stream_start = 0.0
         self.pz = xl_worker.Pause(MEETING_OVER_DB if mode == "meeting" else xl_worker.OVER_DB); self.pz_floor_set = False
         # the sound lab may change both for this session (set_timing)
         self.pause, join = (CALL_PAUSE_S, CALL_JOIN) if mode == "call" else (PAUSE_S, append_live.SERVER_JOIN)
@@ -74,6 +77,9 @@ class Phrases:
         self.live.lexicon = lexicon                                  # not_hebrew.Lexicon, or None
         self.last_partial = None; self.last_cards = {}
         self.pending_mt = {}                                          # card id -> (card, Hebrew, the final translation's Future, when sent)
+
+    def _stream(self):
+        return self.rec.create_stream(hotwords=self.hotwords) if self.hotwords else self.rec.create_stream()
 
     # ---- clocks ----
     def audio_now(self):
@@ -168,7 +174,7 @@ class Phrases:
             endpoint = True
         if endpoint:
             self.live.collect(list(r.tokens), list(r.timestamps), self.stream_start, True, final=True, reason="silence", pause=True, log_probs=r.ys_probs)
-            with self.asr_lock: self.stream = rec.create_stream()
+            with self.asr_lock: self.stream = self._stream()
             self.stream_start = audio_s; self.live.stream_reset(); self.pz.spoke = False; self.pz.voiced_s = 0.0
         else:
             self.live.collect(list(r.tokens), list(r.timestamps), self.stream_start, decoded, log_probs=r.ys_probs)
@@ -328,7 +334,9 @@ class Phrases:
             self.emit(ev)
         if c.settled and not c.sent_final and not hasattr(c, "mt_sent") and c.lang == "he" and lt.has_words(he):
             c.mt_sent = True
-            fut = self.translator.final_submit(menu_words.for_translator(he) if menu_words.ENABLED else he) if self.translator is not None else None
+            said = meeting_terms.pairs(self.terms, he)
+            fut = (self.translator.final_submit(menu_words.for_translator(he) if menu_words.ENABLED else he, *([said] if said else []))
+                   if self.translator is not None else None)
             if fut is not None: self.pending_mt[c.id] = (c, he, fut, self.wall())
         if c.settled and not c.sent_final and c.id not in self.pending_mt:
             c.sent_final = True; self.last_cards.pop(c.id, None)
