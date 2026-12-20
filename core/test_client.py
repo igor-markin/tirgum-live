@@ -4,7 +4,7 @@
   ./venv/bin/python test_client.py some-hebrew.wav [ws://127.0.0.1:8770/ws] [--fast] [--voice]
 
 --voice asks for the Russian voice as the app does in a call and plays it on a simulated phone (MacVoice in tirgum-live-mobile:
-one phrase after another, up to 1.3× when behind): prints how long after the end of the speech each phrase is heard.
+one phrase after another at 2×, at 2.5× when behind): prints how long after the end of the speech each phrase is heard.
 """
 import asyncio, base64, json, sys, time, wave
 
@@ -24,8 +24,8 @@ def load16k(path):
 
 
 def speed(waited):
-    """The app's MacVoice.plan: 1×, and up to 1.3× for a phrase that waited 1 s."""
-    return 1 + .3 * min(1.0, max(0.0, waited))
+    """The app's MacVoice.plan: 2×, and 2.5× for a phrase that still waited 1 s."""
+    return 2.5 if waited >= 1 else 2.0
 
 
 def pct(xs, q):
@@ -38,7 +38,7 @@ def voice_report(finals, voices):
     ends = {d["id"]: (d["t_voice_end"], d["t_ru"]) for d in finals}; free = 0.0; lags = []; synth = []; fast = 0
     for cid, at, secs in voices:
         if cid not in ends: continue
-        start = max(at, free); k = speed(start - at); free = start + secs / k; fast += k > 1
+        start = max(at, free); k = speed(start - at); free = start + secs / k; fast += k > 2
         lags.append(start - ends[cid][0]); synth.append(at - ends[cid][1])
     if not lags: print("no voice came"); return
     print(f"voice: {len(lags)} of {len(finals)} phrases; end of speech -> voice heard: median {pct(lags, .5):.2f}s, p90 {pct(lags, .9):.2f}s, "
