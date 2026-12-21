@@ -46,7 +46,7 @@ Autostart: `./install-autostart.sh` installs a launchd LaunchAgent (`com.markin.
   free memory.
 - The Mac says `hb` every second; the phone shows «Мак недоступен» after 3 s of silence and reconnects by itself.
   A backlog over 3 s on the Mac is dropped, not queued.
-- Every session is recorded: `recordings/<time>-<device>-<n>.wav` (16 kHz) and `.jsonl` (the phrases).
+- Sessions are not recorded by default. With `TIRGUM_RECORD=1` (server.env) every session is recorded: `recordings/<time>-<device>-<n>.wav` (16 kHz) and `.jsonl` (the phrases).
 - The Mac sleeps with the lid closed whatever `caffeinate` does; `pmset disablesleep` is not used.
 
 Check: `./venv/bin/python test_client.py some-hebrew.wav` (with `server.py --dev` for a local test without Serve).
