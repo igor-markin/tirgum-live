@@ -24,6 +24,11 @@ FINAL_MT_WAIT = 3.0                 # s: past this a settled card keeps Bergamot
 # dB over the noise floor that count as speech in a meeting (xl_worker.OVER_DB, 8, in a call). In the quiet hall of 14.12
 # only 3 % of the chunks were 8 dB over the floor, and 128 phrases of 10 minutes were dropped as noise (T-711, 20.12).
 MEETING_OVER_DB = float(os.environ.get("TIRGUM_MEETING_OVER_DB", "3"))
+# Seconds of sound up to a phrase's end that Whisper hears in a meeting (0: the phrase alone, as in a call); only the phrase's
+# own words are taken from what it writes. Measured on two talks of 10 minutes: WER 21.0 -> 19.1 % and 8.0 -> 6.8 % with
+# 10 s, for 0.15 s more a phrase; 20 and 28 s were no better for 0.3-0.5 s more, and the text before as the decoder's
+# prefix was worse.
+MEETING_WINDOW = float(os.environ.get("TIRGUM_MEETING_WINDOW", "10"))
 ME = "m"                                                        # LiveSettings.me: the owner, the one the call is translated to
 # Whisper's audio for a card (_span_audio), tried on replays of 16.12: it starts no earlier than SPAN_AFTER_PREV from the
 # previous card's last word (a little before it: a word's time is when the recognizer wrote it, about its end), and ends
@@ -217,6 +222,23 @@ class Phrases:
         if nxt is not None and nxt is not c and nxt.words: b = min(b, max(c.last_end(), nxt.start - append_live.FIRST_WORD + SPAN_NEXT))
         return a, b, self.buf[int((a - self.buf_start) * RATE):int((b - self.buf_start) * RATE)]
 
+    def _whisper(self, c, s, a, b, audio, he):
+        """Whisper's answer for the card c, whose own sound is `audio`, a..b (audio seconds), heard from `s` on; its words
+        without the neighbours' that the longer sound or the audio margin let in; and the words dropped."""
+        draft = he
+        if s < a:                   # the words shown for the sound before the phrase speed the decoding up
+            audio = self.buf[int((s - self.buf_start) * RATE):int((b - self.buf_start) * RATE)]
+            draft = ' '.join([self.card_texts[i] for i in sorted(self.card_texts) if i < c.id and self.card_ends.get(i, 0.0) > s] + [he])
+        r = self.final.hear(audio, draft, call=self.mode == "call")
+        if not r.get("words"): return r, r["text"], []
+        prev = max((i for i in self.card_ends if i < c.id), default=None)
+        own_start = a - SPAN_AFTER_PREV - s if s < a else self.card_ends[prev] - a if prev is not None else -1e9
+        later = [x for x in list(self.live.recent) + [self.live.card] if x is not None and x.id > c.id and x.words]
+        nxt = min(later, key=lambda x: x.id).hebrew_text() if later else ""
+        heard, dropped = final_asr.trim(r["words"], own_start, c.last_end() - s,
+                                        self.card_texts.get(prev, "") if prev is not None else "", nxt, he)
+        return r, heard, dropped
+
     def _hear_again(self, c):
         """Whisper's final pass (final_asr.py): the closed card's audio heard again; its text and a new translation replace
         the zipformer's when there was enough speech and the two hearings are close. Every try is logged (final_asr)."""
@@ -228,18 +250,18 @@ class Phrases:
         log = dict(t="final_asr", card=c.id, he_zipformer=he, voiced_s=round(voiced, 2), audio_s=[round(a, 2), round(b, 2)])
         if voiced < f.min_speech or len(audio) < RATE // 4:
             self.note(**log, used=False, rejected="short"); return
-        try: r = f.hear(audio, he, call=self.mode == "call")
+        s = max(self.buf_start, min(a, b - MEETING_WINDOW)) if self.mode == "meeting" else a
+        try:
+            r, heard, dropped = self._whisper(c, s, a, b, audio, he)
+            if s < a and not lt.has_words(heard):       # nothing of the phrase in the longer sound: the phrase alone
+                log["alone"] = True; first = r.get("wall_ms") or 0
+                s = a; r, heard, dropped = self._whisper(c, s, a, b, audio, he); r["wall_ms"] = round((r.get("wall_ms") or 0) + first, 1)
         except Exception as e:
             self.note(**log, used=False, rejected="error", err=str(e)[:200]); return
-        heard = c.second = r["text"]                 # what Whisper heard, taken or not (invented.py)
-        if r.get("words"):          # not the neighbours' words that the audio margin let in
-            prev = max((i for i in self.card_ends if i < c.id), default=None)
-            own_start = self.card_ends[prev] - a if prev is not None else -1e9
-            later = [x for x in list(self.live.recent) + [self.live.card] if x is not None and x.id > c.id and x.words]
-            nxt = min(later, key=lambda x: x.id).hebrew_text() if later else ""
-            heard, dropped = final_asr.trim(r["words"], own_start, c.last_end() - a,
-                                            self.card_texts.get(prev, "") if prev is not None else "", nxt, he)
-            if dropped: log.update(he_whisper_all=r["text"], dropped=dropped)
+        if s < a: log["window_s"] = round(b - s, 2)
+        # what Whisper heard, taken or not (invented.py): in the longer sound the phrase's own words, not its neighbours'
+        c.second = heard if s < a else r["text"]
+        if dropped: log.update(he_whisper_all=r["text"], dropped=dropped)
         log.update(he_whisper=heard, ms=r.get("wall_ms"), wait_ms=r.get("wait_ms"), enc_ms=r.get("enc_ms"), dec_ms=r.get("dec_ms"),
                    draft_tokens=[r.get("accepted"), r.get("tokens")])
         if c.lang != "he":          # not Hebrew (not_hebrew.py), unless Whisper hears a menu's button in it
