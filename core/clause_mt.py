@@ -41,20 +41,21 @@ class Translator:
         self.last_ms = 0.0; self.terms_lost = False
         self._bg = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="final-mt") if final else None
 
-    def final_submit(self, text):
-        """The final translation (final_mt, Hy-MT3) of a settled Hebrew phrase, off the session's thread: a Future of
+    def final_submit(self, text, said=()):
+        """The final translation (final_mt, Hy-MT3) of a settled Hebrew phrase, off the session's thread (`said`: the meeting's
+        terms in it, (Hebrew, Russian), before the dictionary's): a Future of
         {"ru": the text (translator_text.russian applied) or None, "why": why not taken, "ms", "wait_ms"}; None when off."""
         if self.final is None or self.final.dead: return None
-        return self._bg.submit(self._final, text)
+        return self._bg.submit(self._final, text, said)
 
-    def _final(self, text):
+    def _final(self, text, said=()):
         """The final translation of `text`, with the dictionary's terms said in it as reference translations
         (Terms.pairs: «מכבי translates to Маккаби»). A dictionary name still not in its text (a capitalized word of a term's
         Russian, shared index places included) is respelt when only its spelling is off («Макбей» → «Маккаби»); when it
         cannot be, the text is not used ("names") and Bergamot's stays."""
         import final_mt
         source = tt.hebrew(text)                 # numbers and menus said in words as digits, as for Bergamot
-        pairs = self.terms.pairs(source) if self.terms else []
+        pairs = list(said) + [p for p in (self.terms.pairs(source) if self.terms else []) if p[0] not in {he for he, _ in said}]
         try: r = self.final.translate(source, pairs)
         except Exception as e: return {"ru": None, "why": "error", "err": str(e)[:200]}
         raw = ru = r["ru"]

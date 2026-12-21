@@ -51,10 +51,14 @@ def he_recognizer(**endpoint):
     d = os.path.join(M, "he-zipformer", "sherpa-onnx")
     rules = dict(rule1_min_trailing_silence=2.0, rule2_min_trailing_silence=0.6, rule3_min_utterance_length=20)
     rules.update(endpoint)
-    return sherpa_onnx.OnlineRecognizer.from_transducer(
+    pieces = os.path.join(M, "he-zipformer", "bpe.vocab")       # for hotwords (meeting_terms.py); without it there are none
+    hot = dict(modeling_unit="bpe", bpe_vocab=pieces) if os.path.isfile(pieces) else {}
+    rec = sherpa_onnx.OnlineRecognizer.from_transducer(
         tokens=f"{d}/tokens.txt", encoder=f"{d}/encoder.int8.onnx", decoder=f"{d}/decoder.int8.onnx",
         joiner=f"{d}/joiner.int8.onnx", num_threads=2, sample_rate=16000, feature_dim=80,
-        decoding_method="modified_beam_search", max_active_paths=4, enable_endpoint_detection=True, **rules)
+        decoding_method="modified_beam_search", max_active_paths=4, enable_endpoint_detection=True, **rules, **hot)
+    rec.takes_hotwords = bool(hot)
+    return rec
 
 
 class MT:
