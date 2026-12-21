@@ -58,8 +58,9 @@ session has its own recognizer stream and phrases. A phrase that is not Hebrew (
 list from setup-translator.sh) is not translated: its `ru` is «не иврит», its `state` "not_hebrew". With
 TIRGUM_FINAL_ASR=whisper every closed phrase is heard again by Whisper turbo (final_asr.py, its own process on the GPU, one
 queue for all sessions) before its last `card` and its `final`; its text and translation replace the zipformer's when the
-checks pass, and such events carry "asr": "whisper" (new, optional). Every session is recorded (16 kHz WAV + JSONL: the phrases, their
-calls and final passes) under recordings/, which is never committed.
+checks pass, and such events carry "asr": "whisper" (new, optional). Sessions are not recorded by default; with
+TIRGUM_RECORD=1 every session is recorded (16 kHz WAV + JSONL: the phrases, their calls and final passes) under
+recordings/, which is never committed.
 
 The admin page (admin.py): /admin on the same port, status, pause/restart/stop, settings (server.env) and the recorded
 calls, for the same allowlist (the header is needed there even with --dev).
@@ -87,6 +88,7 @@ FINAL_MT = os.environ.get("TIRGUM_FINAL_MT", "").strip().lower()     # "hymt": t
 FINAL_MT_ON = ("hymt", "milmmt", "gemma")    # "milmmt", the earlier final translator's value, turns Hy-MT3 on: saved settings keep working
 FINAL_MT_MIN_FREE_MB = int(os.environ.get("TIRGUM_FINAL_MT_MIN_FREE_MB", "3000"))   # Hy-MT3 1.8B 6-bit takes about 1.6 GB; a margin stays
 REC_DIR = os.path.join(HERE, "recordings")
+RECORD = os.environ.get("TIRGUM_RECORD", "").strip() == "1"   # "1": write each session to recordings/ (WAV + JSONL); off by default
 RATE = 16000
 
 
@@ -264,10 +266,12 @@ class Session:
     def __init__(self, sid, device, mode, send, other=None):
         self.sid, self.device, self.mode, self.send = sid, device, mode, send
         self.t0 = time.time(); self.samples = 0; self.out = []
-        os.makedirs(REC_DIR, exist_ok=True)
-        base = os.path.join(REC_DIR, time.strftime("%Y%m%d-%H%M%S") + f"-{re.sub(r'[^A-Za-z0-9_-]', '', device)[:24] or 'dev'}-{sid}")
-        self.wav = wave.open(base + ".wav", "wb"); self.wav.setnchannels(1); self.wav.setsampwidth(2); self.wav.setframerate(RATE)
-        self.log = open(base + ".jsonl", "w", encoding="utf-8")
+        self.wav = self.log = None
+        if RECORD:
+            os.makedirs(REC_DIR, exist_ok=True)
+            base = os.path.join(REC_DIR, time.strftime("%Y%m%d-%H%M%S") + f"-{re.sub(r'[^A-Za-z0-9_-]', '', device)[:24] or 'dev'}-{sid}")
+            self.wav = wave.open(base + ".wav", "wb"); self.wav.setnchannels(1); self.wav.setsampwidth(2); self.wav.setframerate(RATE)
+            self.log = open(base + ".jsonl", "w", encoding="utf-8")
         self.note(t="start", device=device, mode=mode, mt=MODELS.mt_name,
                   final_mt=MODELS.final_mt.name if MODELS.final_mt is not None and not MODELS.final_mt.dead else None,
                   final_asr="whisper" if MODELS.final is not None and not MODELS.final.dead else None)
@@ -283,11 +287,13 @@ class Session:
         if num("pause") is not None or num("join") is not None: self.ph.set_timing(num("pause"), num("join"))
 
     def note(self, **d):
+        if self.log is None: return
         d.setdefault("ts", time.time()); self.log.write(json.dumps(d, ensure_ascii=False) + "\n"); self.log.flush()
 
     def audio(self, pcm):
         """Runs in the pool (never two at once for one session): recognize, translate, return events to send."""
-        self.wav.writeframes(pcm); self.samples += len(pcm) // 2
+        if self.wav is not None: self.wav.writeframes(pcm)
+        self.samples += len(pcm) // 2
         self.ph.audio(self.lab.run(np.frombuffer(pcm, "<i2").astype(np.float32) / 32768.0))
         st = self.lab.stat()
         if st is not None: st.update(pause=self.ph.pause, join=self.ph.live.join); self.out.append(st)
@@ -302,7 +308,8 @@ class Session:
     def close(self):
         self.note(t="stop", audio_s=self.samples / RATE)
         self.lab.close()
-        self.wav.close(); self.log.close()
+        if self.wav is not None: self.wav.close()
+        if self.log is not None: self.log.close()
 
 
 async def handler(ws):
