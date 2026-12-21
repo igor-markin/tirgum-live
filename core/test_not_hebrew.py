@@ -71,6 +71,7 @@ class WhisperHearsAButton(unittest.TestCase):
             _span_audio=lambda c: (0.0, 2.0, np.zeros(32000, np.float32)), _translate_heard=lambda c, t: "Нажмите 8.")
         c = append_live.Card(1, 0.0); c.words = [append_live.Word(w, i * .5) for i, w in enumerate(NOISE)]
         c.lang = "other"; c.refined = not_hebrew.TEXT; c.final_state = "not_hebrew"; c.closed = True
+        me._whisper = lambda *a: phrases.Phrases._whisper(me, *a)
         phrases.Phrases._hear_again(me, c)
         return c
 
