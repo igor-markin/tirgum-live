@@ -2,7 +2,9 @@
 
 On-device Hebrew-to-Russian translation for live phone calls and meetings. Everything runs on my own Mac and Android phone: no cloud, no paid APIs. I built it for my own calls in Hebrew.
 
-<!-- DEMO: put the 60–90 s live call video here when it is recorded -->
+**Demo (1:10):** a real call to a clinic's phone menu, translated on an Android phone at real speed. The video is in English; the app translates Hebrew into Russian. Music made with Google Gemini.
+
+https://github.com/user-attachments/assets/5eca9301-5a1f-4a70-8ba3-2117b323af90
 
 - **Live calls:** the translated phrase is on screen 0.7–2.1 s after the speaker stops (streaming Hebrew speech recognition with Zipformer; measured on real calls).
 - **Model choice:** evaluated 10+ open translation models. A 1.8B model (Tencent Hy-MT3) with a shared glossary of names and terms got the meaning right in 87 of 100 Common Voice phrases (LLM-judged), close to the 4B model it replaced (88), and 1.5× faster. Mozilla's compact Bergamot scored 65 of 100 at 0.13–0.46 s per phrase on an Android phone.
